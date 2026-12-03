@@ -30,6 +30,11 @@ struct LiveSession: Hashable {
     let status: String
     let kind: String
     let startedAt: Date?
+    /// 세션을 띄운 프로그램. 부모 프로세스를 따라 올라가 찾는다.
+    var host: SessionHost?
+
+    /// 세션이 GUI 터미널 창에 붙어 있지 않다 (tmux·Herdr 같은 데몬 안에서 돌거나 창이 닫힌 뒤 남은 프로세스).
+    var isDetached: Bool { host?.isDetached ?? true }
 
     var statusLabel: String {
         switch status {
@@ -40,6 +45,18 @@ struct LiveSession: Hashable {
         default: return status
         }
     }
+}
+
+/// 열린 세션을 띄운 프로그램.
+struct SessionHost: Hashable {
+    /// 호스트 프로세스의 PID.
+    let pid: Int32
+    /// 화면에 보일 이름 ("tterm", "Herdr Core", "tmux" …).
+    let name: String
+    /// 앱 번들 경로. 아이콘을 가져오는 데 쓴다. 번들 밖의 실행 파일이면 nil.
+    let bundlePath: String?
+    /// GUI 터미널 앱(Dock에 보이는 앱)이 아니라 백그라운드 프로세스인지.
+    let isDetached: Bool
 }
 
 /// 세션 기록 파일(jsonl) 하나의 요약.

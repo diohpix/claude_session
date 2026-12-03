@@ -110,7 +110,8 @@ enum Scanner {
                 name: obj["name"] as? String ?? "",
                 status: obj["status"] as? String ?? "",
                 kind: obj["kind"] as? String ?? "",
-                startedAt: started
+                startedAt: started,
+                host: TerminalLauncher.host(of: pid)
             )
         }
         return result

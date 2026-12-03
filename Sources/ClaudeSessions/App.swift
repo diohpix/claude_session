@@ -23,7 +23,7 @@ enum Main {
         let codex = merged.filter { $0.source == .codex }
         print("프로젝트 \(projects.count) / 세션 \(merged.count) (Claude \(merged.count - codex.count), Codex \(codex.count)) / 열린 세션 \(live.count)")
         for s in merged.prefix(15) {
-            let mark = live[s.sessionId].map { "[\($0.name) \($0.status)]" } ?? ""
+            let mark = live[s.sessionId].map { "[\($0.name) \($0.status) @\($0.host?.name ?? "?")\($0.isDetached ? " 분리됨" : "")]" } ?? ""
             print("- \(s.modifiedAt.formatted(date: .numeric, time: .shortened))  [\(s.source.title)] \(s.projectName)  \(mark) \(s.displayTitle.prefix(60))")
         }
         if let first = merged.first(where: { $0.fileURL != nil }) {

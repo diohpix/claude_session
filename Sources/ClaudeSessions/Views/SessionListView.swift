@@ -136,10 +136,14 @@ struct SourceBadge: View {
     }
 }
 
+/// 열린 세션의 상태와 세션을 띄운 프로그램. 터미널 창에 붙어 있지 않은 세션은 "분리됨"으로 흐리게 보인다.
 struct StatusBadge: View {
     let live: LiveSession
+    /// 아이콘 옆에 호스트 이름까지 쓴다 (상세 화면 헤더).
+    var showsHostName = false
 
     private var color: Color {
+        if live.isDetached { return .gray }
         switch live.status {
         case "busy": return .orange
         case "shell": return .blue
@@ -147,16 +151,75 @@ struct StatusBadge: View {
         }
     }
 
+    private var label: String {
+        live.isDetached ? "\(live.statusLabel) · 분리됨" : live.statusLabel
+    }
+
+    private var helpText: String {
+        let session = "세션 PID \(live.pid)" + (live.name.isEmpty ? "" : " · \(live.name)")
+        guard let host = live.host else {
+            return "터미널 창 없이 실행 중 (띄운 프로그램을 찾지 못함)\n\(session)"
+        }
+        if host.isDetached {
+            return "\(host.name)(PID \(host.pid)) 안에서 실행 중 · 열려 있는 터미널 창이 없을 수 있습니다\n\(session)"
+        }
+        return "\(host.name)에서 실행 중\n\(session)"
+    }
+
     var body: some View {
         HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text(live.statusLabel)
+            if live.isDetached {
+                Circle().strokeBorder(color, lineWidth: 1.5).frame(width: 7, height: 7)
+            } else {
+                Circle().fill(color).frame(width: 7, height: 7)
+            }
+            Text(label)
                 .font(.caption2.weight(.medium))
+            if let host = live.host {
+                HostIcon(host: host, size: 12)
+                if showsHostName {
+                    Text(host.name)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
         .background(color.opacity(0.15), in: Capsule())
-        .help("PID \(live.pid) · \(live.name)")
+        .help(helpText)
+    }
+}
+
+/// 세션을 띄운 프로그램의 아이콘. 앱 번들이 있으면 그 아이콘, 없으면 터미널 기호.
+struct HostIcon: View {
+    let host: SessionHost
+    var size: CGFloat = 12
+
+    @MainActor private static var cache: [String: NSImage] = [:]
+
+    @MainActor private static func icon(for bundlePath: String) -> NSImage {
+        if let cached = cache[bundlePath] { return cached }
+        let icon = NSWorkspace.shared.icon(forFile: bundlePath)
+        cache[bundlePath] = icon
+        return icon
+    }
+
+    var body: some View {
+        Group {
+            if let path = host.bundlePath {
+                Image(nsImage: Self.icon(for: path))
+                    .resizable()
+                    .interpolation(.high)
+            } else {
+                Image(systemName: "terminal")
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .opacity(host.isDetached ? 0.6 : 1)
     }
 }
 
@@ -211,7 +274,11 @@ struct SessionActions: View {
     }
 
     private var terminalHelp: String {
-        isLive ? "이 세션이 열려 있는 터미널 앱을 앞으로 가져옵니다" : "새 터미널 창에서 이 세션을 다시 엽니다"
+        guard let live else { return "새 터미널 창에서 이 세션을 다시 엽니다" }
+        if live.isDetached {
+            return "\(live.host?.name ?? "터미널 창 밖")에서 실행 중이라 앞으로 가져올 창이 없을 수 있습니다"
+        }
+        return "이 세션이 열려 있는 \(live.host?.name ?? "터미널 앱")을 앞으로 가져옵니다"
     }
 
     private var canOpenTerminal: Bool {

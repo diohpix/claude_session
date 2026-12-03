@@ -61,6 +61,12 @@ enum TerminalLauncher {
     /// tterm이면 세션의 tty에 포커스 요청 시퀀스를 써서 해당 창·탭까지 선택하게 한다.
     static func focusTerminal(of pid: Int32) throws {
         guard let app = hostApp(of: pid) else {
+            if let host = host(of: pid) {
+                throw LaunchError(message: """
+                    이 세션은 터미널 창이 아니라 \(host.name)(PID \(host.pid)) 안에서 실행 중이라 앞으로 가져올 창이 없습니다.
+                    \(host.name)에서 세션에 다시 붙거나, 필요 없으면 세션 프로세스(PID \(pid))를 종료하세요.
+                    """)
+            }
             throw LaunchError(message: "이 세션을 띄운 터미널 앱을 찾지 못했습니다. (PID \(pid))")
         }
         if app.bundleIdentifier == ttermBundleID {
@@ -88,6 +94,52 @@ enum TerminalLauncher {
             current = parent
         }
         return nil
+    }
+
+    /// 세션을 띄운 프로그램. Dock에 보이는 앱을 찾으면 그 앱을, 못 찾으면 셸이 아닌 가장 가까운 조상
+    /// 프로세스(tmux 서버, Herdr 데몬 등)를 "분리된" 호스트로 돌려준다. 셸뿐이면 nil.
+    static func host(of pid: Int32) -> SessionHost? {
+        var current = pid
+        var nearestNonShell: (pid: Int32, path: String)?
+        for _ in 0..<32 {
+            guard let parent = processInfo(of: current)?.kp_eproc.e_ppid, parent > 1 else { break }
+            if let app = NSRunningApplication(processIdentifier: parent), app.activationPolicy == .regular {
+                let bundlePath = app.bundleURL?.path
+                let name = app.localizedName
+                    ?? bundlePath.map { FileManager.default.displayName(atPath: $0) }
+                    ?? "PID \(parent)"
+                return SessionHost(pid: parent, name: name, bundlePath: bundlePath, isDetached: false)
+            }
+            if nearestNonShell == nil, let path = executablePath(of: parent),
+               !shellNames.contains((path as NSString).lastPathComponent) {
+                nearestNonShell = (parent, path)
+            }
+            current = parent
+        }
+        guard let (hostPID, path) = nearestNonShell else { return nil }
+        let bundlePath = enclosingAppBundle(of: path)
+        let name = bundlePath.map { bundle -> String in
+            let display = FileManager.default.displayName(atPath: bundle)
+            return display.hasSuffix(".app") ? String(display.dropLast(4)) : display
+        } ?? (path as NSString).lastPathComponent
+        return SessionHost(pid: hostPID, name: name, bundlePath: bundlePath, isDetached: true)
+    }
+
+    private static let shellNames: Set<String> = [
+        "zsh", "-zsh", "bash", "-bash", "sh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "xonsh", "login",
+    ]
+
+    private static func executablePath(of pid: Int32) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        return String(cString: buffer)
+    }
+
+    /// 실행 파일을 담고 있는 가장 바깥쪽 `.app` 번들 경로.
+    private static func enclosingAppBundle(of path: String) -> String? {
+        let parts = (path as NSString).pathComponents
+        guard let index = parts.firstIndex(where: { $0.hasSuffix(".app") }) else { return nil }
+        return NSString.path(withComponents: Array(parts[...index]))
     }
 
     private static func ttyPath(of pid: Int32) -> String? {

@@ -74,7 +74,7 @@ struct TranscriptView: View {
         let live = store.live[session.sessionId]
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                if let live { StatusBadge(live: live) }
+                if let live { StatusBadge(live: live, showsHostName: true) }
                 SourceBadge(source: session.source)
                 Text(session.displayTitle)
                     .font(.title3.weight(.semibold))
