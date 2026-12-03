@@ -37,10 +37,12 @@ struct TranscriptView: View {
             }
         }
         .task(id: store.live[session.sessionId]?.pid) {
-            guard let pid = store.live[session.sessionId]?.pid else {
+            // 입력창은 Claude 세션에만 붙인다.
+            guard let live = store.live[session.sessionId], live.source == .claude else {
                 ttermTTY = nil
                 return
             }
+            let pid = live.pid
             ttermTTY = await Task.detached { TerminalLauncher.ttermTTY(of: pid) }.value
         }
         // 파일이 바뀌면(열린 세션이 진행되면) 다시 읽는다.

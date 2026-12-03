@@ -17,7 +17,7 @@ enum Main {
     /// 화면 없이 스캔 결과만 출력한다 (점검용).
     private static func dump() {
         let summaries = Scanner.scanAll(cache: [:])
-        let live = Scanner.attachShellActivity(Scanner.liveSessions(), summaries: summaries)
+        let live = Scanner.attachShellActivity(Scanner.allLiveSessions(summaries: summaries), summaries: summaries)
         let merged = Scanner.merge(summaries, live: live)
         let projects = Set(merged.map(\.projectDir))
         let codex = merged.filter { $0.source == .codex }
@@ -27,7 +27,7 @@ enum Main {
             print("- \(s.modifiedAt.formatted(date: .numeric, time: .shortened))  [\(s.source.title)] \(s.projectName)  \(mark) \(s.displayTitle.prefix(60))")
         }
         for l in live.values where !l.commands.isEmpty {
-            print("셸 실행 중 [\(l.name)]")
+            print("셸 실행 중 [\(l.source.title) \(l.name.isEmpty ? l.sessionId : l.name) \(l.status)]")
             for c in l.commands {
                 let secs = c.startedAt.map { Int(Date().timeIntervalSince($0)) } ?? -1
                 print("  명령\(c.isBackground ? "(백그라운드)" : ""): \(c.displayText) (\(secs)초째)")

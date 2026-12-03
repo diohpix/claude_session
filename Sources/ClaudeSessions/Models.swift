@@ -27,7 +27,7 @@ struct LiveSession: Hashable {
     let sessionId: String
     let cwd: String
     let name: String
-    let status: String
+    var status: String
     let kind: String
     let startedAt: Date?
     /// 세션을 띄운 프로그램. 부모 프로세스를 따라 올라가 찾는다.
@@ -36,6 +36,7 @@ struct LiveSession: Hashable {
     var commands: [RunningCommand] = []
     /// 그 명령 아래에서 실제로 돌고 있는 프로그램.
     var processes: [ShellProcess] = []
+    var source: SessionSource = .claude
 
     /// 세션이 GUI 터미널 창에 붙어 있지 않다 (tmux·Herdr 같은 데몬 안에서 돌거나 창이 닫힌 뒤 남은 프로세스).
     var isDetached: Bool { host?.isDetached ?? true }

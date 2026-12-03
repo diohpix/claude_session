@@ -117,19 +117,45 @@ enum Scanner {
         return result
     }
 
+    /// 열린 Claude 세션과 Codex CLI 세션.
+    static func allLiveSessions(summaries: [String: SessionSummary]) -> [String: LiveSession] {
+        liveSessions().merging(CodexActivity.liveSessions(summaries: summaries)) { claude, _ in claude }
+    }
+
     /// 열린 세션마다 아직 끝나지 않은 Bash 명령과 그 아래의 프로그램을 채운다.
     static func attachShellActivity(
         _ live: [String: LiveSession], summaries: [String: SessionSummary]
     ) -> [String: LiveSession] {
         var files: [String: URL] = [:]
-        for s in summaries.values where s.source == .claude && live[s.sessionId] != nil {
+        for s in summaries.values where live[s.sessionId]?.source == s.source {
             if let url = s.fileURL { files[s.sessionId] = url }
         }
         var result = live
         // 백그라운드 명령은 세션이 대기 중일 때도 돌 수 있어 상태와 관계없이 본다.
         for (sid, var l) in live {
-            if let url = files[sid] { l.commands = ShellActivity.runningCommands(transcript: url, since: l.startedAt) }
-            if !l.commands.isEmpty { l.processes = ShellActivity.processes(under: l.pid) }
+            switch l.source {
+            case .claude:
+                if let url = files[sid] { l.commands = ShellActivity.runningCommands(transcript: url, since: l.startedAt) }
+                if !l.commands.isEmpty { l.processes = ShellActivity.processes(under: l.pid) }
+            case .codex:
+                if let url = files[sid] {
+                    let activity = CodexActivity.activity(rollout: url, since: l.startedAt)
+                    l.commands = activity.commands
+                    l.status = activity.busy ? "busy" : "idle"
+                }
+                if !l.commands.isEmpty {
+                    // Codex는 명령을 셸 없이 바로 자식으로 띄우므로, 명령이 시작된 뒤에 뜬 자식만 본다.
+                    let earliest = l.commands.compactMap(\.startedAt).min()
+                    l.processes = ShellActivity.processes(
+                        under: l.pid, throughShells: false, startedAfter: earliest?.addingTimeInterval(-2)
+                    )
+                    // Codex 자신의 보조 프로세스(codex-code-mode-host 등)는 명령이 아니다.
+                    l.processes.removeAll { $0.name.hasPrefix("codex") }
+                    // 제어를 돌려준 명령을 Codex가 다시 확인하지 않고 끝내면 기록에 끝이 남지 않는다.
+                    // 돌고 있는 프로그램이 하나도 없으면 끝난 것으로 본다.
+                    if l.processes.isEmpty { l.commands.removeAll { $0.isBackground } }
+                }
+            }
             result[sid] = l
         }
         return result
@@ -143,7 +169,7 @@ enum Scanner {
     static func merge(_ summaries: [String: SessionSummary], live: [String: LiveSession]) -> [SessionSummary] {
         var list = Array(summaries.values)
         let known = Set(list.map(\.sessionId))
-        for (sid, l) in live where !known.contains(sid) {
+        for (sid, l) in live where !known.contains(sid) && l.source == .claude {
             // 아직 한 번도 대화하지 않아 기록 파일이 없는 열린 세션.
             list.append(SessionSummary(
                 id: "live:\(sid)",
@@ -266,7 +292,7 @@ final class SessionStore {
         let cache = self.cache
         Task.detached(priority: .userInitiated) {
             let summaries = Scanner.scanAll(cache: cache)
-            let live = Scanner.attachShellActivity(Scanner.liveSessions(), summaries: summaries)
+            let live = Scanner.attachShellActivity(Scanner.allLiveSessions(summaries: summaries), summaries: summaries)
             let merged = Scanner.merge(summaries, live: live)
             await MainActor.run {
                 self.apply(cache: summaries, live: live, merged: merged)
@@ -277,7 +303,7 @@ final class SessionStore {
     private func apply(cache: [String: SessionSummary], live: [String: LiveSession], merged: [SessionSummary]) {
         self.cache = cache
         // 작업 중 → 대기로 바뀐 세션을 알린다.
-        for (sid, now) in live where now.status == "idle" && self.live[sid]?.status == "busy" {
+        for (sid, now) in live where now.source == .claude && now.status == "idle" && self.live[sid]?.status == "busy" {
             let session = merged.first { $0.sessionId == sid }
             Notifier.shared.sessionBecameIdle(
                 now,

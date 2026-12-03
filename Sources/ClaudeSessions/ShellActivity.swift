@@ -1,20 +1,21 @@
 import Darwin
 import Foundation
 
-/// Claude가 Bash 도구로 실행했지만 아직 끝나지 않은 명령.
+/// Claude(Bash 도구)나 Codex(`exec_command`)가 실행했지만 아직 끝나지 않은 명령.
 struct RunningCommand: Hashable, Identifiable {
-    /// `tool_use` 블록의 id.
+    /// Claude는 `tool_use` 블록의 id, Codex는 호출의 `call_id` 나 실행 세션 번호.
     let id: String
     let command: String
     /// Claude가 붙인 한 줄 설명. 없으면 빈 문자열.
     let description: String
     let startedAt: Date?
-    /// `run_in_background` 로 실행된 명령의 출력 파일. 포그라운드 명령은 nil.
+    /// 결과를 기다리지 않고 뒤에서 계속 도는 명령. Claude는 `run_in_background` 나 시간 초과로
+    /// 넘어간 명령, Codex는 실행 도중 제어를 돌려준(`session_id`) 명령.
+    var isBackground = false
+    /// Claude 백그라운드 명령의 출력 파일.
     var outputPath: String?
-    /// 백그라운드 명령 출력의 마지막 줄 (새로 고칠 때마다 다시 읽는다).
+    /// 백그라운드 명령 출력의 마지막 줄.
     var lastOutputLine: String?
-
-    var isBackground: Bool { outputPath != nil }
 
     var displayText: String {
         description.isEmpty ? TranscriptParser.oneLine(command, limit: 120) : description
@@ -147,6 +148,7 @@ enum ShellActivity {
                         }
                     } else if let taskID = background?["backgroundTaskId"] as? String, state.pending[id] != nil {
                         // 백그라운드로 넘어갔을 뿐 아직 끝나지 않았다.
+                        state.pending[id]?.isBackground = true
                         state.pending[id]?.outputPath = background?["backgroundOutputPath"] as? String ?? ""
                         state.taskToolUse[taskID] = id
                     } else {
@@ -177,14 +179,18 @@ enum ShellActivity {
         return ids
     }
 
-    /// 출력 파일의 비어 있지 않은 마지막 줄. 진행 표시(`\r`)로 덮어쓴 줄은 마지막 상태만 남긴다.
+    /// 출력 파일의 비어 있지 않은 마지막 줄.
     private static func lastLine(ofFile path: String) -> String? {
         guard !path.isEmpty, let handle = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? handle.close() }
         guard let size = try? handle.seekToEnd(), size > 0 else { return nil }
         let start = size > 4096 ? size - 4096 : 0
         guard (try? handle.seek(toOffset: start)) != nil, let data = try? handle.readToEnd() else { return nil }
-        let text = String(decoding: data, as: UTF8.self)
+        return lastLine(ofText: String(decoding: data, as: UTF8.self))
+    }
+
+    /// 출력의 비어 있지 않은 마지막 줄. 진행 표시(`\r`)로 덮어쓴 줄은 마지막 상태만 남긴다.
+    static func lastLine(ofText text: String) -> String? {
         let line = text
             .split(whereSeparator: { $0 == "\n" })
             .lazy
@@ -202,7 +208,10 @@ enum ShellActivity {
 
     /// 세션 프로세스가 띄운 셸(`zsh -c …`) 아래의 프로그램들. 셸 자체와 MCP 서버처럼
     /// 셸을 거치지 않은 자식은 뺀다. 가장 안쪽(자식이 없는) 프로세스를 시작 순서대로 돌려준다.
-    static func processes(under sessionPID: Int32) -> [ShellProcess] {
+    ///
+    /// Codex처럼 명령을 셸 없이 바로 자식으로 띄우면 `throughShells` 를 끄고, 세션 프로세스의 다른 자식
+    /// (MCP 서버 등)이 섞이지 않게 `startedAfter` 이후에 뜬 프로세스만 고른다.
+    static func processes(under sessionPID: Int32, throughShells: Bool = true, startedAfter: Date? = nil) -> [ShellProcess] {
         let all = allProcesses()
         var children: [Int32: [kinfo_proc]] = [:]
         for p in all {
@@ -216,14 +225,20 @@ enum ShellActivity {
                 let cpid = child.kp_proc.p_pid
                 let name = processName(child)
                 let kids = children[cpid] ?? []
+                let started = startTime(child)
+                if let startedAfter, let started, started < startedAfter { continue }
                 if !isShell(name) && kids.isEmpty {
-                    found.append(ShellProcess(pid: cpid, name: name, startedAt: startTime(child)))
+                    found.append(ShellProcess(pid: cpid, name: name, startedAt: started))
                 }
                 walk(cpid, depth: depth + 1)
             }
         }
-        for shell in children[sessionPID] ?? [] where isShell(processName(shell)) {
-            walk(shell.kp_proc.p_pid, depth: 0)
+        if throughShells {
+            for shell in children[sessionPID] ?? [] where isShell(processName(shell)) {
+                walk(shell.kp_proc.p_pid, depth: 0)
+            }
+        } else {
+            walk(sessionPID, depth: 0)
         }
         return found.sorted { ($0.startedAt ?? .distantPast) < ($1.startedAt ?? .distantPast) }
     }
@@ -234,7 +249,7 @@ enum ShellActivity {
         shellNames.contains(name.hasPrefix("-") ? String(name.dropFirst()) : name)
     }
 
-    private static func processName(_ p: kinfo_proc) -> String {
+    static func processName(_ p: kinfo_proc) -> String {
         var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         if proc_pidpath(p.kp_proc.p_pid, &buffer, UInt32(buffer.count)) > 0 {
             return (String(cString: buffer) as NSString).lastPathComponent
@@ -245,13 +260,13 @@ enum ShellActivity {
         }
     }
 
-    private static func startTime(_ p: kinfo_proc) -> Date? {
+    static func startTime(_ p: kinfo_proc) -> Date? {
         let tv = p.kp_proc.p_starttime
         guard tv.tv_sec > 0 else { return nil }
         return Date(timeIntervalSince1970: Double(tv.tv_sec) + Double(tv.tv_usec) / 1_000_000)
     }
 
-    private static func allProcesses() -> [kinfo_proc] {
+    static func allProcesses() -> [kinfo_proc] {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
         var size = 0
         guard sysctl(&mib, UInt32(mib.count), nil, &size, nil, 0) == 0, size > 0 else { return [] }

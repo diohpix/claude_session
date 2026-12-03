@@ -234,7 +234,9 @@ struct ShellActivityView: View {
                                 .foregroundStyle(.primary.opacity(0.75))
                                 .lineLimit(1)
                                 .truncationMode(.tail)
-                                .help("출력 마지막 줄 · \(cmd.outputPath ?? "")")
+                                .help(live.source == .codex
+                                      ? "Codex가 마지막으로 확인한 출력 (Codex가 다시 확인할 때 바뀝니다)"
+                                      : "출력 마지막 줄 · \(cmd.outputPath ?? "")")
                         }
                     }
                     Spacer(minLength: 8)
