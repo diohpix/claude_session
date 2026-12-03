@@ -45,7 +45,14 @@ enum ShellActivity {
         var offset: UInt64 = 0
         var order: [String] = []
         var pending: [String: RunningCommand] = [:]
+        /// 백그라운드 작업 ID → 그 작업을 시작한 Bash 호출의 id.
+        var taskToolUse: [String: String] = [:]
+        /// 결과를 기다리는 작업 중지 호출(`TaskStop`, `KillShell`)의 id → 중지할 작업 ID.
+        var stopCalls: [String: String] = [:]
     }
+
+    /// 백그라운드 작업을 중지하는 도구와 작업 ID를 담는 입력 키.
+    private static let stopTools: [String: String] = ["TaskStop": "task_id", "KillShell": "shell_id"]
 
     private static let lock = NSLock()
     nonisolated(unsafe) private static var states: [String: TranscriptState] = [:]
@@ -68,7 +75,11 @@ enum ShellActivity {
         return state.order.compactMap { id -> RunningCommand? in
             guard var cmd = state.pending[id] else { return nil }
             if let cutoff, let started = cmd.startedAt, started < cutoff { return nil }
-            if let path = cmd.outputPath { cmd.lastOutputLine = lastLine(ofFile: path) }
+            if let path = cmd.outputPath {
+                cmd.lastOutputLine = lastLine(ofFile: path)
+                // 중지된 작업은 출력 끝에 이 표시가 남는다. 기록 파일에 중지가 남지 않는 경로를 대비한다.
+                if cmd.lastOutputLine == "[killed]" { return nil }
+            }
             return cmd
         }
     }
@@ -110,6 +121,12 @@ enum ShellActivity {
             for b in blocks {
                 switch b["type"] as? String {
                 case "tool_use":
+                    if type == "assistant", let name = b["name"] as? String, let key = stopTools[name],
+                       let id = b["id"] as? String,
+                       let taskID = (b["input"] as? [String: Any])?[key] as? String {
+                        state.stopCalls[id] = taskID
+                        continue
+                    }
                     guard type == "assistant",
                           b["name"] as? String == "Bash",
                           let id = b["id"] as? String, state.pending[id] == nil,
@@ -123,9 +140,15 @@ enum ShellActivity {
                     )
                 case "tool_result":
                     guard type == "user", let id = b["tool_use_id"] as? String else { continue }
-                    if background?["backgroundTaskId"] is String, state.pending[id] != nil {
+                    if let taskID = state.stopCalls.removeValue(forKey: id) {
+                        // 중지된 작업에는 완료 알림이 오지 않으므로 중지 호출이 성공하면 끝난 것으로 본다.
+                        if b["is_error"] as? Bool != true, let target = state.taskToolUse.removeValue(forKey: taskID) {
+                            state.pending[target] = nil
+                        }
+                    } else if let taskID = background?["backgroundTaskId"] as? String, state.pending[id] != nil {
                         // 백그라운드로 넘어갔을 뿐 아직 끝나지 않았다.
                         state.pending[id]?.outputPath = background?["backgroundOutputPath"] as? String ?? ""
+                        state.taskToolUse[taskID] = id
                     } else {
                         state.pending[id] = nil
                     }
@@ -135,6 +158,7 @@ enum ShellActivity {
             }
         }
         state.order.removeAll { state.pending[$0] == nil }
+        state.taskToolUse = state.taskToolUse.filter { state.pending[$0.value] != nil }
     }
 
     /// 완료 알림 줄에 든 `<tool-use-id>…</tool-use-id>` 값들.
