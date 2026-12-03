@@ -117,6 +117,24 @@ enum Scanner {
         return result
     }
 
+    /// 열린 세션마다 아직 끝나지 않은 Bash 명령과 그 아래의 프로그램을 채운다.
+    static func attachShellActivity(
+        _ live: [String: LiveSession], summaries: [String: SessionSummary]
+    ) -> [String: LiveSession] {
+        var files: [String: URL] = [:]
+        for s in summaries.values where s.source == .claude && live[s.sessionId] != nil {
+            if let url = s.fileURL { files[s.sessionId] = url }
+        }
+        var result = live
+        // 백그라운드 명령은 세션이 대기 중일 때도 돌 수 있어 상태와 관계없이 본다.
+        for (sid, var l) in live {
+            if let url = files[sid] { l.commands = ShellActivity.runningCommands(transcript: url, since: l.startedAt) }
+            if !l.commands.isEmpty { l.processes = ShellActivity.processes(under: l.pid) }
+            result[sid] = l
+        }
+        return result
+    }
+
     private static func isAlive(_ pid: Int32) -> Bool {
         kill(pid, 0) == 0 || errno == EPERM
     }
@@ -248,7 +266,7 @@ final class SessionStore {
         let cache = self.cache
         Task.detached(priority: .userInitiated) {
             let summaries = Scanner.scanAll(cache: cache)
-            let live = Scanner.liveSessions()
+            let live = Scanner.attachShellActivity(Scanner.liveSessions(), summaries: summaries)
             let merged = Scanner.merge(summaries, live: live)
             await MainActor.run {
                 self.apply(cache: summaries, live: live, merged: merged)

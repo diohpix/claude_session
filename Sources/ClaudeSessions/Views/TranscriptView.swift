@@ -109,6 +109,9 @@ struct TranscriptView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             .lineLimit(1)
+            if let live, !live.commands.isEmpty {
+                ShellActivityView(live: live)
+            }
             Text(session.sessionId)
                 .font(.caption.monospaced())
                 .foregroundStyle(.tertiary)

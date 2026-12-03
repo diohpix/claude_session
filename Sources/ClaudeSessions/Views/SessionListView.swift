@@ -191,6 +191,93 @@ struct StatusBadge: View {
     }
 }
 
+/// 열린 세션이 셸에서 실행 중인 명령과 경과 시간, 그 아래에서 돌고 있는 프로그램 (대화 화면 위쪽).
+struct ShellActivityView: View {
+    let live: LiveSession
+
+    var body: some View {
+        // 경과 시간이 매초 바뀌도록 1초마다 다시 그린다.
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            fullBody(now: context.date)
+        }
+    }
+
+    private func fullBody(now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(live.commands) { cmd in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: cmd.isBackground ? "terminal.fill" : "terminal")
+                        .foregroundStyle(.blue)
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 6) {
+                            Text(cmd.displayText)
+                                .font(.callout.weight(.medium))
+                                .lineLimit(1)
+                            if cmd.isBackground {
+                                Text("백그라운드")
+                                    .font(.caption2.weight(.medium))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.blue.opacity(0.15), in: Capsule())
+                            }
+                        }
+                        if !cmd.description.isEmpty {
+                            Text(TranscriptParser.oneLine(cmd.command, limit: 300))
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        if let out = cmd.lastOutputLine {
+                            Text("› " + out)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.primary.opacity(0.75))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .help("출력 마지막 줄 · \(cmd.outputPath ?? "")")
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    if let started = cmd.startedAt {
+                        Label(Self.elapsed(since: started, now: now), systemImage: "timer")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .help(cmd.command)
+            }
+            if !live.processes.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "gearshape.2")
+                    Text(processSummary(now: now))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .help(live.processes.map { "\($0.name) (PID \($0.pid))" }.joined(separator: "\n"))
+            }
+        }
+        .padding(8)
+        .background(Color.blue.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private func processSummary(now: Date) -> String {
+        let shown = live.processes.suffix(3).map { p -> String in
+            guard let started = p.startedAt else { return p.name }
+            return "\(p.name) \(Self.elapsed(since: started, now: now))"
+        }
+        let hidden = live.processes.count - shown.count
+        return "실행 중: " + shown.joined(separator: ", ") + (hidden > 0 ? " 외 \(hidden)개" : "")
+    }
+
+    static func elapsed(since start: Date, now: Date) -> String {
+        let total = max(0, Int(now.timeIntervalSince(start)))
+        let h = total / 3600, m = (total % 3600) / 60, sec = total % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%d:%02d", m, sec)
+    }
+}
+
 /// 세션을 띄운 프로그램의 아이콘. 앱 번들이 있으면 그 아이콘, 없으면 터미널 기호.
 struct HostIcon: View {
     let host: SessionHost
