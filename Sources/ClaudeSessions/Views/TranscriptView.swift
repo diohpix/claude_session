@@ -28,6 +28,7 @@ struct TranscriptView: View {
                 TranscriptTextView(document: document)
             } else {
                 ContentUnavailableView("대화 내용이 없습니다", systemImage: "text.bubble")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             if let ttermTTY {
                 Divider()
