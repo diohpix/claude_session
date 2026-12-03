@@ -115,7 +115,7 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Toggle("Claude 세션이 작업을 마치고 대기로 바뀌면 알림", isOn: $notifyOnIdle)
+            Toggle("Claude·Codex 세션이 작업을 마치고 대기로 바뀌면 알림", isOn: $notifyOnIdle)
             Picker("이어 열 때 사용할 터미널", selection: $terminal) {
                 ForEach(TerminalApp.allCases) { app in
                     Text(app.title).tag(app.rawValue)

@@ -37,6 +37,8 @@ struct LiveSession: Hashable {
     /// 그 명령 아래에서 실제로 돌고 있는 프로그램.
     var processes: [ShellProcess] = []
     var source: SessionSource = .claude
+    /// 명령을 자식으로 띄우는 프로세스가 `pid` 와 다를 때 그 PID (대화형 Codex는 공용 데몬).
+    var commandRootPID: Int32?
 
     /// 세션이 GUI 터미널 창에 붙어 있지 않다 (tmux·Herdr 같은 데몬 안에서 돌거나 창이 닫힌 뒤 남은 프로세스).
     var isDetached: Bool { host?.isDetached ?? true }

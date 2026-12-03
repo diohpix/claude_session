@@ -3,9 +3,12 @@ import Foundation
 
 /// 열린 Codex CLI 세션과 그 세션이 실행 중인 명령을 찾는다 (백그라운드에서 호출).
 ///
-/// Codex는 Claude처럼 실행 중인 세션 목록을 남기지 않는다. 대신 CLI 프로세스가 자기 기록 파일
-/// (`rollout-*.jsonl`)을 열어 두므로, `codex` 프로세스가 연 파일로 세션을 알아낸다.
-/// 여러 세션이 함께 쓰는 Codex 앱의 데몬(`codex app-server`)은 세션별로 나눌 수 없어 뺀다.
+/// Codex는 Claude처럼 실행 중인 세션 목록을 남기지 않아서 프로세스가 열어 둔 기록 파일
+/// (`rollout-*.jsonl`)로 세션을 알아낸다. 실행 방식에 따라 두 가지가 있다.
+/// - `codex exec`: 그 프로세스가 직접 기록 파일을 열고 명령도 자기 자식으로 띄운다.
+/// - 대화형 `codex`: 터미널의 프로세스는 화면만 맡고, 세션과 명령은 공용 데몬(`codex app-server`)
+///   안에서 돈다. 데몬은 터미널을 닫은 세션이나 Codex 앱의 세션도 열어 두므로, 같은 작업 폴더에서
+///   도는 터미널 `codex` 프로세스가 있는 세션만 열린 세션으로 본다.
 enum CodexActivity {
     // MARK: - 열린 세션
 
@@ -16,28 +19,78 @@ enum CodexActivity {
         for p in all { names[p.kp_proc.p_pid] = ShellActivity.processName(p) }
 
         var result: [String: LiveSession] = [:]
+        /// 대화형 클라이언트 (작업 폴더별).
+        var clients: [String: [kinfo_proc]] = [:]
+        /// 데몬이 열어 둔 기록 파일 (데몬 PID와 함께).
+        var daemonRollouts: [(daemon: Int32, path: String)] = []
+
         for p in all where names[p.kp_proc.p_pid] == "codex" {
             let pid = p.kp_proc.p_pid
             let parent = p.kp_eproc.e_ppid
-            // launchd 아래의 데몬과 그 데몬이 띄운 codex 프로세스는 CLI 세션이 아니다.
-            guard parent > 1, names[parent] != "codex",
-                  let rollout = openRollouts(of: pid).last else { continue }
-            let summary = summaries[rollout]
-            let stem = ((rollout as NSString).lastPathComponent as NSString).deletingPathExtension
-            let sessionId = summary?.sessionId ?? String(stem.suffix(36))
-            result[sessionId] = LiveSession(
-                pid: pid,
-                sessionId: sessionId,
-                cwd: summary?.cwd ?? "",
-                name: "",
-                status: "",
-                kind: "cli",
-                startedAt: ShellActivity.startTime(p),
-                host: TerminalLauncher.host(of: pid),
-                source: .codex
-            )
+            let rollouts = openRollouts(of: pid)
+            // launchd 아래의 데몬과 그 데몬이 띄운 codex 프로세스는 터미널의 세션이 아니다.
+            if parent <= 1 || names[parent] == "codex" {
+                daemonRollouts += rollouts.map { (pid, $0) }
+                continue
+            }
+            if let rollout = rollouts.last {
+                // `codex exec`: 자기 기록 파일을 열고 있다.
+                let session = live(pid: pid, rollout: rollout, summaries: summaries, startedAt: ShellActivity.startTime(p))
+                result[session.sessionId] = session
+            } else if let cwd = workingDirectory(of: pid) {
+                clients[cwd, default: []].append(p)
+            }
+        }
+
+        // 데몬의 세션을 같은 작업 폴더의 클라이언트와 짝짓는다. 클라이언트보다 세션이 많으면
+        // (터미널을 닫은 세션이 아직 열려 있으면) 최근에 기록된 세션부터 클라이언트 수만큼만 고른다.
+        var byFolder: [String: [(daemon: Int32, path: String, modified: Date)]] = [:]
+        for (daemon, path) in daemonRollouts {
+            guard let cwd = summaries[path]?.cwd, clients[cwd] != nil else { continue }
+            byFolder[cwd, default: []].append((daemon, path, summaries[path]?.modifiedAt ?? .distantPast))
+        }
+        for (cwd, sessions) in byFolder {
+            let folderClients = (clients[cwd] ?? []).sorted {
+                (ShellActivity.startTime($0) ?? .distantPast) > (ShellActivity.startTime($1) ?? .distantPast)
+            }
+            let recent = sessions.sorted { $0.modified > $1.modified }.prefix(folderClients.count)
+            for (entry, client) in zip(recent, folderClients) {
+                var session = live(
+                    pid: client.kp_proc.p_pid, rollout: entry.path, summaries: summaries,
+                    startedAt: ShellActivity.startTime(client)
+                )
+                session.commandRootPID = entry.daemon
+                if result[session.sessionId] == nil { result[session.sessionId] = session }
+            }
         }
         return result
+    }
+
+    private static func live(pid: Int32, rollout: String, summaries: [String: SessionSummary], startedAt: Date?) -> LiveSession {
+        let summary = summaries[rollout]
+        let stem = ((rollout as NSString).lastPathComponent as NSString).deletingPathExtension
+        return LiveSession(
+            pid: pid,
+            sessionId: summary?.sessionId ?? String(stem.suffix(36)),
+            cwd: summary?.cwd ?? "",
+            name: "",
+            status: "",
+            kind: "cli",
+            startedAt: startedAt,
+            host: TerminalLauncher.host(of: pid),
+            source: .codex
+        )
+    }
+
+    /// 프로세스의 작업 폴더.
+    private static func workingDirectory(of pid: Int32) -> String? {
+        var info = proc_vnodepathinfo()
+        let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
+        let path = withUnsafeBytes(of: &info.pvi_cdir.vip_path) { raw in
+            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        return path.isEmpty ? nil : path
     }
 
     /// 프로세스가 열어 둔 Codex 기록 파일 경로들.

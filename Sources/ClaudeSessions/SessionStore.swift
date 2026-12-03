@@ -131,6 +131,9 @@ enum Scanner {
             if let url = s.fileURL { files[s.sessionId] = url }
         }
         var result = live
+        // 공용 데몬 아래의 프로그램은 어느 세션의 것인지 가릴 수 없으므로, 데몬 안에서 명령을
+        // 실행 중인 세션이 하나뿐일 때만 보여 준다.
+        var daemonBusy: [Int32: Int] = [:]
         // 백그라운드 명령은 세션이 대기 중일 때도 돌 수 있어 상태와 관계없이 본다.
         for (sid, var l) in live {
             switch l.source {
@@ -146,8 +149,10 @@ enum Scanner {
                 if !l.commands.isEmpty {
                     // Codex는 명령을 셸 없이 바로 자식으로 띄우므로, 명령이 시작된 뒤에 뜬 자식만 본다.
                     let earliest = l.commands.compactMap(\.startedAt).min()
+                    if let root = l.commandRootPID { daemonBusy[root, default: 0] += 1 }
                     l.processes = ShellActivity.processes(
-                        under: l.pid, throughShells: false, startedAfter: earliest?.addingTimeInterval(-2)
+                        under: l.commandRootPID ?? l.pid, throughShells: false,
+                        startedAfter: earliest?.addingTimeInterval(-2)
                     )
                     // Codex 자신의 보조 프로세스(codex-code-mode-host 등)는 명령이 아니다.
                     l.processes.removeAll { $0.name.hasPrefix("codex") }
@@ -157,6 +162,9 @@ enum Scanner {
                 }
             }
             result[sid] = l
+        }
+        for (sid, l) in result {
+            if let root = l.commandRootPID, daemonBusy[root, default: 0] > 1 { result[sid]?.processes = [] }
         }
         return result
     }
@@ -302,12 +310,12 @@ final class SessionStore {
 
     private func apply(cache: [String: SessionSummary], live: [String: LiveSession], merged: [SessionSummary]) {
         self.cache = cache
-        // 작업 중 → 대기로 바뀐 세션을 알린다.
-        for (sid, now) in live where now.source == .claude && now.status == "idle" && self.live[sid]?.status == "busy" {
+        // 작업 중 → 대기로 바뀐 세션을 알린다 (Codex는 턴의 시작·끝 기록으로 상태를 정한다).
+        for (sid, now) in live where now.status == "idle" && self.live[sid]?.status == "busy" {
             let session = merged.first { $0.sessionId == sid }
             Notifier.shared.sessionBecameIdle(
                 now,
-                title: session?.displayTitle ?? (now.name.isEmpty ? "Claude 세션" : now.name),
+                title: session?.displayTitle ?? (now.name.isEmpty ? "\(now.source.title) 세션" : now.name),
                 projectName: session?.projectName ?? (now.cwd as NSString).lastPathComponent
             )
         }
