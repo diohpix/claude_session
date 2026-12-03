@@ -46,26 +46,12 @@ struct ContentView: View {
             }
         }
         .navigationTitle("AI Sessions")
-        .confirmationDialog(
-            store.pendingDelete.count == 1
-                ? "이 세션을 휴지통으로 옮길까요?"
-                : "\(store.pendingDelete.count)개 세션을 휴지통으로 옮길까요?",
-            isPresented: Binding(get: { !store.pendingDelete.isEmpty }, set: { if !$0 { store.pendingDelete = [] } }),
-            presenting: store.pendingDelete
-        ) { sessions in
-            Button("휴지통으로 이동", role: .destructive) {
-                selection.subtract(sessions.map(\.id))
-                store.delete(sessions)
-            }
-            Button("취소", role: .cancel) {}
-        } message: { sessions in
-            if sessions.count == 1, let session = sessions.first {
-                Text("\(session.displayTitle)\n\(abbreviateHome(session.projectPath))\n\n휴지통에서 되돌릴 수 있습니다.")
-            } else {
-                let names = sessions.prefix(8).map { "• \($0.displayTitle)" }
-                let more = sessions.count > 8 ? ["외 \(sessions.count - 8)개"] : []
-                Text((names + more).joined(separator: "\n") + "\n\n휴지통에서 되돌릴 수 있습니다.")
-            }
+        // 삭제 요청은 묻지 않고 바로 휴지통으로 옮긴다 (휴지통에서 되돌릴 수 있다).
+        .onChange(of: store.pendingDelete) { _, sessions in
+            guard !sessions.isEmpty else { return }
+            store.pendingDelete = []
+            selection.subtract(sessions.map(\.id))
+            store.delete(sessions)
         }
         .alert(
             "오류",
@@ -95,7 +81,7 @@ private struct MultiSelectionView: View {
                 Text("⌘-클릭 또는 ⇧-클릭으로 선택을 바꿀 수 있습니다.")
             }
         } actions: {
-            Button("\(deletable.count)개 세션을 휴지통으로 이동…", systemImage: "trash", role: .destructive) {
+            Button("\(deletable.count)개 세션을 휴지통으로 이동", systemImage: "trash", role: .destructive) {
                 store.pendingDelete = deletable
             }
             .disabled(deletable.isEmpty)

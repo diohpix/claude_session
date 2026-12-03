@@ -173,7 +173,7 @@ final class SessionStore {
     private(set) var sessions: [SessionSummary] = []
     private(set) var live: [String: LiveSession] = [:]
     private(set) var isLoading = true
-    /// 삭제 확인을 기다리는 세션들 (확인 창은 ContentView가 띄운다).
+    /// 휴지통으로 옮겨 달라고 요청된 세션들. ContentView가 선택을 정리한 뒤 바로 옮긴다.
     var pendingDelete: [SessionSummary] = []
     var errorMessage: String?
 

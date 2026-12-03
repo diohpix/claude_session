@@ -23,7 +23,7 @@ struct SessionListView: View {
                         SessionActions(session: session, live: store.live[session.sessionId])
                     } else if !picked.isEmpty {
                         let deletable = store.deletable(picked)
-                        Button("\(deletable.count)개 세션을 휴지통으로 이동…", systemImage: "trash", role: .destructive) {
+                        Button("\(deletable.count)개 세션을 휴지통으로 이동", systemImage: "trash", role: .destructive) {
                             store.pendingDelete = deletable
                         }
                         .disabled(deletable.isEmpty)
@@ -349,7 +349,7 @@ struct SessionActions: View {
 
         Divider()
 
-        Button("휴지통으로 이동…", systemImage: "trash", role: .destructive) {
+        Button("휴지통으로 이동", systemImage: "trash", role: .destructive) {
             store.pendingDelete = [session]
         }
         .disabled(isLive || session.fileURL == nil)
