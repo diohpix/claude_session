@@ -311,10 +311,11 @@ final class SessionStore {
     private func apply(cache: [String: SessionSummary], live: [String: LiveSession], merged: [SessionSummary]) {
         self.cache = cache
         // 작업 중 → 대기로 바뀐 세션을 알린다 (Codex는 턴의 시작·끝 기록으로 상태를 정한다).
-        for (sid, now) in live where now.status == "idle" && self.live[sid]?.status == "busy" {
+        for (sid, now) in live where (now.status == "idle" || now.needsInput) && self.live[sid]?.status == "busy" {
             let session = merged.first { $0.sessionId == sid }
             Notifier.shared.sessionBecameIdle(
                 now,
+                needsInput: now.needsInput,
                 title: session?.displayTitle ?? (now.name.isEmpty ? "\(now.source.title) 세션" : now.name),
                 projectName: session?.projectName ?? (now.cwd as NSString).lastPathComponent
             )

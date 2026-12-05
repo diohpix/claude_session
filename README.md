@@ -1,8 +1,21 @@
-# AI Sessions
+# AI Work
 
-이 Mac에 쌓인 Claude Code와 Codex CLI 세션을 한 창에서 찾아보고, 대화 내용을 읽고, 터미널에서 다시 여는 macOS 앱입니다.
+Claude Code와 Codex CLI로 하는 작업을 한 창에서 보고 이어 가는 macOS 앱입니다. AI Sessions의 세션 감시·대화 보기를 바탕으로, MyDog의 문서 → 계획 → 작업 세션 → 리뷰 흐름을 옮겨 올 예정입니다.
 
-Claude는 `~/.claude/projects` 의 세션 기록(jsonl)과 `~/.claude/sessions` 의 실행 중 세션 정보를, Codex는 `~/.codex/sessions` 의 세션 기록과 `~/.codex/session_index.jsonl` 의 제목을 읽어서 보여 줍니다. 기록 파일은 읽기만 하며, 바꾸는 동작은 휴지통으로 옮기는 삭제뿐입니다.
+
+## 구조: 프로젝트 → 작업 → 세션
+
+- **프로젝트**: 이름 하나에 작업 디렉터리 여러 개. 세션의 작업 폴더(cwd)가 어느 작업 디렉터리 아래에 있으면 그 프로젝트의 세션으로 모입니다. 프로젝트는 `~/Library/Application Support/AIWork/projects.json` 에 저장합니다.
+- **기타 폴더**: 어느 프로젝트에도 속하지 않은 작업 폴더의 세션. 오른쪽 클릭으로 "이 폴더로 프로젝트 만들기" / "프로젝트에 추가".
+- **작업**(다음 단계): 문서·계획·작업 세션·변경 파일·리뷰를 묶는 단위. MyDog에서 옮겨 옵니다.
+- **관리 수준** 배지 (열린 세션):
+  - 관찰: 밖에서 띄운 세션. 상태·대화·알림
+  - 개입: tterm에서 열린 Claude 세션. 입력 보내기·터미널로 이동
+  - 관리: 이 앱이 띄운 세션. 완료 신호·자동 종료·리뷰 루프 (작업 기능과 함께 들어옴)
+
+사이드바는 지금(실행 중 · 입력 대기 · 전체 세션), 프로젝트, 기타 폴더 순입니다. 툴바의 도구 필터로 Claude / Codex 세션만 볼 수 있습니다. 세션이 작업 중에서 대기나 입력 대기로 바뀌면 알림을 보냅니다.
+
+아래는 AI Sessions에서 이어받은 기능 설명입니다.
 
 ## 기능
 
@@ -32,10 +45,10 @@ Claude는 `~/.claude/projects` 의 세션 기록(jsonl)과 `~/.claude/sessions` 
 
 ```sh
 ./build-app.sh
-open "AI Sessions.app"
+open "AI Work.app"
 ```
 
-릴리스 빌드를 한 뒤 `AI Sessions.app` 을 만들고 ad-hoc 서명을 합니다.
+릴리스 빌드를 한 뒤 `AI Work.app` 을 만들고 ad-hoc 서명을 합니다.
 
 번들 없이 바로 실행하려면:
 
@@ -46,7 +59,7 @@ swift run
 화면을 띄우지 않고 스캔 결과만 확인하려면 `--dump` 를 붙입니다. 프로젝트·세션·열린 세션 개수와 최근 세션 15개를 출력합니다.
 
 ```sh
-swift run ClaudeSessions --dump
+swift run AIWork --dump
 ```
 
 ## 설정
@@ -68,12 +81,13 @@ tterm에서 띄운 세션은 "터미널로 이동"을 누르면 해당 창과 �
 - 삭제하면 기록 파일과 같은 이름의 부속 폴더가 함께 휴지통으로 가며, 휴지통에서 되돌릴 수 있습니다.
 - 작업 폴더가 지워진 세션은 이어 열 수 없습니다.
 - 아주 긴 메시지는 20,000자까지만 표시합니다.
-- 이어 열 때 `$TMPDIR/ClaudeSessions/` 에 `resume-<세션 ID>.command` 스크립트를 만들어 실행합니다 (tterm, Terminal.app).
+- 이어 열 때 `$TMPDIR/AIWork/` 에 `resume-<세션 ID>.command` 스크립트를 만들어 실행합니다 (tterm, Terminal.app).
 
 ## 소스 구성
 
 ```
-Sources/ClaudeSessions/
+Sources/AIWork/
+├── Workspace.swift         프로젝트, 관리 수준
 ├── App.swift               진입점, 설정 창, --dump
 ├── Models.swift            세션·메시지 모델
 ├── SessionStore.swift      디스크 스캔, 캐시, 삭제

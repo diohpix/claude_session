@@ -25,12 +25,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// 작업 중이던 세션이 대기로 바뀌었을 때 호출한다.
-    func sessionBecameIdle(_ live: LiveSession, title: String, projectName: String) {
+    func sessionBecameIdle(_ live: LiveSession, needsInput: Bool = false, title: String, projectName: String) {
         guard Self.isEnabled else { return }
         deliver(
             id: live.sessionId,
             title: title,
-            body: "작업이 끝나 입력을 기다리고 있습니다 · \(projectName)",
+            body: (needsInput ? "답을 기다리고 있습니다" : "작업이 끝나 입력을 기다리고 있습니다") + " · \(projectName)",
             pid: live.pid
         )
     }

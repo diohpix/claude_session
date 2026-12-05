@@ -43,11 +43,15 @@ struct LiveSession: Hashable {
     /// 세션이 GUI 터미널 창에 붙어 있지 않다 (tmux·Herdr 같은 데몬 안에서 돌거나 창이 닫힌 뒤 남은 프로세스).
     var isDetached: Bool { host?.isDetached ?? true }
 
+    /// 사용자의 답을 기다리는 중 (권한 확인, 질문 등).
+    var needsInput: Bool { status == "waiting" }
+
     var statusLabel: String {
         switch status {
         case "busy": return "작업 중"
         case "idle": return "대기"
         case "shell": return "셸 실행 중"
+        case "waiting": return "입력 대기"
         case "": return "열림"
         default: return status
         }
@@ -121,20 +125,15 @@ struct ChatMessage: Identifiable, Hashable {
 }
 
 enum SidebarItem: Hashable {
-    case all
+    /// 지금 열려 있는 세션
     case live
-    case source(SessionSource)
-    /// 프로젝트. 도구를 고른 상태에서 들어왔으면 그 도구의 세션만 보인다.
-    case project(String, SessionSource?)
-
-    /// 지금 적용 중인 도구 필터.
-    var activeSource: SessionSource? {
-        switch self {
-        case .source(let s): return s
-        case .project(_, let s): return s
-        case .all, .live: return nil
-        }
-    }
+    /// 답을 기다리는 세션
+    case waiting
+    case all
+    /// 사용자가 만든 프로젝트
+    case project(Project.ID)
+    /// 어느 프로젝트에도 속하지 않은 작업 폴더 (키는 `SessionSummary.projectDir`)
+    case folder(String)
 }
 
 func shellQuote(_ s: String) -> String {

@@ -53,6 +53,7 @@ private struct SessionRow: View {
                     .font(.headline)
                     .lineLimit(1)
                 Spacer(minLength: 4)
+                if live != nil { LevelBadge(level: .of(live)) }
                 SourceBadge(source: session.source)
             }
             if let title = session.title, let prompt = session.firstPrompt, prompt != title {
@@ -136,6 +137,21 @@ struct SourceBadge: View {
     }
 }
 
+/// 세션 관리 수준 (관찰 / 개입 / 관리).
+struct LevelBadge: View {
+    let level: ManagementLevel
+
+    var body: some View {
+        Text(level.title)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(level == .watch ? .secondary : .primary)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .overlay(Capsule().strokeBorder(.quaternary))
+            .help(level.help)
+    }
+}
+
 /// 열린 세션의 상태와 세션을 띄운 프로그램. 터미널 창에 붙어 있지 않은 세션은 "분리됨"으로 흐리게 보인다.
 struct StatusBadge: View {
     let live: LiveSession
@@ -147,6 +163,7 @@ struct StatusBadge: View {
         switch live.status {
         case "busy": return .orange
         case "shell": return .blue
+        case "waiting": return .red
         default: return .green
         }
     }

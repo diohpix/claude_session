@@ -50,11 +50,13 @@ enum Main {
 
 struct AIWorkApp: App {
     @State private var store = SessionStore()
+    @State private var projects = ProjectStore()
 
     var body: some Scene {
         WindowGroup("AI Work") {
             ContentView()
                 .environment(store)
+                .environment(projects)
                 .frame(minWidth: 900, minHeight: 480)
                 .task { store.start() }
         }
