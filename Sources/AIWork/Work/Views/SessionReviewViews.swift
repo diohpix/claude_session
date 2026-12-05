@@ -202,6 +202,9 @@ struct PipelineStep<Trailing: View, Content: View>: View {
             }
             .padding(.bottom, isLast ? 0 : 10)
         }
+        // 높이는 내용 기준. 세로선(maxHeight: .infinity)이 목록 행이 제안한 예전 높이를 받아
+        // 접은 뒤에도 빈 공간이 남지 않게 한다.
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
