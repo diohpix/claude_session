@@ -44,7 +44,7 @@ final class ClaudeSessionMonitor: ObservableObject {
     private var timer: Timer?
     /// 완료 신호를 받아, 대기 상태가 되면 종료할 세션
     private var pendingClose: Set<String> = []
-    private static let claudeDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")
+    nonisolated private static let claudeDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")
 
     init() {
         refresh()
@@ -57,8 +57,7 @@ final class ClaudeSessionMonitor: ObservableObject {
         let watched = self.watched
         Task.detached(priority: .utility) {
             let live = Self.readLiveSessions()
-            var activity: [String: Activity] = [:]
-            for id in watched { activity[id] = Self.readActivity(sessionID: id) }
+            let activity = Dictionary(uniqueKeysWithValues: watched.map { ($0, Self.readActivity(sessionID: $0)) })
             await MainActor.run {
                 if self.live != live { self.live = live }
                 if self.activity != activity { self.activity = activity }
