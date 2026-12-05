@@ -136,7 +136,7 @@ struct ProjectProgress {
     }
 }
 
-/// 사이드바의 프로젝트 한 줄: 이름, 그 아래 지금 상태를 말풍선으로
+/// 사이드바의 프로젝트 한 줄: 왼쪽에 이름, 오른쪽 끝에 지금 상태를 작은 말풍선으로
 struct ProjectProgressRow: View {
     @EnvironmentObject private var store: ProjectStore
     @EnvironmentObject private var monitor: ClaudeSessionMonitor
@@ -146,27 +146,24 @@ struct ProjectProgressRow: View {
 
     var body: some View {
         let progress = ProjectProgress(project: project, store: store, monitor: monitor)
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Image(systemName: "square.stack.3d.up").foregroundStyle(.secondary)
-                Text(project.name).font(.body.weight(.medium)).lineLimit(1)
-                Spacer(minLength: 4)
-                if sessionCount > 0 {
-                    Text("\(sessionCount)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                        .help("이 프로젝트 작업 디렉터리에서 연 세션 \(sessionCount)개")
-                }
-            }
+        HStack(spacing: 6) {
+            Image(systemName: "square.stack.3d.up").foregroundStyle(.secondary)
+            Text(project.name)
+                .font(.body.weight(.medium))
+                .lineLimit(1)
+                .layoutPriority(1)
+            Spacer(minLength: 4)
             if let status = progress.status {
                 StatusBubble(status: status, detail: progress.lastLine,
                              state: progress.statusState, busy: progress.isBusy)
-                    .padding(.leading, 16)
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 2)
+        .help(sessionCount > 0 ? "이 프로젝트 작업 디렉터리에서 연 세션 \(sessionCount)개" : project.name)
     }
 }
 
-/// 왼쪽 위에 꼬리가 달린 작은 말풍선
+/// 왼쪽으로 꼬리가 달린 한 줄짜리 작은 말풍선. AI 의 마지막 응답은 마우스를 올리면 보인다.
 struct StatusBubble: View {
     let status: String
     var detail: String?
@@ -178,46 +175,39 @@ struct StatusBubble: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 4) {
-                if busy {
-                    ProgressView().controlSize(.mini).scaleEffect(0.7).frame(width: 10, height: 10)
-                } else {
-                    Circle().fill(tint).frame(width: 6, height: 6)
-                }
-                Text(status)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(state == .pending ? Color.secondary : Color.primary)
-                    .lineLimit(1)
+        HStack(spacing: 3) {
+            if busy {
+                ProgressView().controlSize(.mini).scaleEffect(0.6).frame(width: 8, height: 8)
+            } else {
+                Circle().fill(tint).frame(width: 5, height: 5)
             }
-            if let detail {
-                Text(detail)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
+            Text(status)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(state == .pending ? Color.secondary : Color.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
         }
-        .padding(.horizontal, 8)
-        .padding(.top, 5)
-        .padding(.bottom, 5)
-        .background(BubbleShape().fill(tint.opacity(state == .pending ? 0.12 : 0.16)))
-        .padding(.top, 4)  // 꼬리 자리
+        .padding(.leading, 6)
+        .padding(.trailing, 6)
+        .padding(.vertical, 2)
+        .background(BubbleShape().fill(tint.opacity(state == .pending ? 0.12 : 0.18)))
+        .padding(.leading, 4)  // 꼬리 자리
+        .frame(maxWidth: 150, alignment: .trailing)
         .help(detail.map { "\(status)\n\($0)" } ?? status)
     }
 }
 
-/// 둥근 사각형 + 왼쪽 위로 솟은 꼬리 (꼬리 높이 4pt 는 사각형 위로 나간다)
+/// 둥근 사각형 + 왼쪽 가운데로 나온 꼬리 (꼬리 길이 4pt 는 사각형 밖으로 나간다)
 struct BubbleShape: Shape {
-    var radius: CGFloat = 8
-    var tailX: CGFloat = 10
-    var tailWidth: CGFloat = 8
-    var tailHeight: CGFloat = 4
+    var radius: CGFloat = 7
+    var tailLength: CGFloat = 4
+    var tailHeight: CGFloat = 6
 
     func path(in rect: CGRect) -> Path {
-        var p = Path(roundedRect: rect, cornerRadius: radius)
-        p.move(to: CGPoint(x: rect.minX + tailX, y: rect.minY + 0.5))
-        p.addLine(to: CGPoint(x: rect.minX + tailX + tailWidth / 2 - 2, y: rect.minY - tailHeight))
-        p.addLine(to: CGPoint(x: rect.minX + tailX + tailWidth, y: rect.minY + 0.5))
+        var p = Path(roundedRect: rect, cornerRadius: min(radius, rect.height / 2))
+        p.move(to: CGPoint(x: rect.minX + 0.5, y: rect.midY - tailHeight / 2))
+        p.addLine(to: CGPoint(x: rect.minX - tailLength, y: rect.midY))
+        p.addLine(to: CGPoint(x: rect.minX + 0.5, y: rect.midY + tailHeight / 2))
         p.closeSubpath()
         return p
     }
