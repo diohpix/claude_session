@@ -43,7 +43,7 @@ struct SidebarView: View {
                         .contextMenu { projectMenu(project) }
                 }
                 if projects.projects.isEmpty {
-                    Text("+ 버튼으로 프로젝트를 만들거나, 기타 폴더를 오른쪽 클릭해 프로젝트로 만드세요")
+                    Text("위 버튼으로 새로 만들거나, 기타 폴더를 오른쪽 클릭해 프로젝트로 만드세요")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
