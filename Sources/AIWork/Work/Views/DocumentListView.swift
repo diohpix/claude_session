@@ -23,6 +23,8 @@ struct DocumentListView: View {
     @State private var expandedSessions: [String: Bool] = [:]
     /// 연결되지 않은 세션을 몇 개까지 보여 줄지
     @State private var looseLimit = 8
+    /// 카드 안 "변경된 파일" 펼침 (SessionPipelineSteps 와 같은 값)
+    @AppStorage("pipeline.filesExpanded") private var filesExpanded = true
 
     struct PlanRequest: Identifiable {
         let id = UUID()
@@ -202,6 +204,8 @@ struct DocumentListView: View {
                     }
                 }
                 .panelRow()
+                // 목록 행은 줄어든 높이를 다시 재지 않으므로, 접고 펼 때 행을 새로 만든다
+                .id(sessionsLayoutKey(sessions, focusID: focusID))
             }
 
             // 이 프로젝트의 작업 디렉터리에서 밖에서 띄운 세션 (관찰)
@@ -420,6 +424,12 @@ struct DocumentListView: View {
     private func edit(_ doc: DocumentItem) {
         selectDocument(doc.id)
         store.editRequest = doc.id
+    }
+
+    /// 작업 세션 패널의 접힘 상태 (바뀌면 행을 새로 만든다)
+    private func sessionsLayoutKey(_ sessions: [WorkSession], focusID: String?) -> String {
+        let cards = sessions.map { s in (expandedSessions[s.id] ?? (s.id == focusID)) ? "1" : "0" }.joined()
+        return "sessions-\(filesExpanded)-\(cards)"
     }
 
     /// 프로젝트 작업 디렉터리 아래에서 연 세션 중 이 앱의 작업 세션이 아닌 것 (열린 세션 먼저, 최근 순)
