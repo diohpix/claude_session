@@ -344,6 +344,13 @@ struct SessionActions: View {
     var body: some View {
         if compact {
             Menu {
+                if !isLive {
+                    Button("tterm에서 detach로 열기", systemImage: "rectangle.portrait.and.arrow.right") {
+                        openDetached()
+                    }
+                    .disabled(!canOpenTerminal)
+                    .help("창 없이 tterm에서 세션을 이어 엽니다. 보려면 '터미널로 이동'을 누르세요.")
+                }
                 copyResumeCommand
             } label: {
                 terminalLabel
@@ -353,7 +360,7 @@ struct SessionActions: View {
             .menuStyle(.button)
             .fixedSize()
             .disabled(!canOpenTerminal)
-            .help(terminalHelp + " · ▾ 이어 열기 명령 복사")
+            .help(terminalHelp + (isLive ? " · ▾ 이어 열기 명령 복사" : " · ▾ detach로 열기, 이어 열기 명령 복사"))
         } else {
             Button(action: openTerminal) { terminalLabel }
                 .disabled(!canOpenTerminal)
@@ -396,6 +403,14 @@ struct SessionActions: View {
             if let cmd = session.resumeCommand { TerminalLauncher.copyToClipboard(cmd) }
         }
         .disabled(session.resumeCommand == nil)
+    }
+
+    private func openDetached() {
+        do {
+            try TerminalLauncher.resumeDetached(session)
+        } catch {
+            store.errorMessage = error.localizedDescription
+        }
     }
 
     private func openTerminal() {

@@ -25,8 +25,16 @@ enum TerminalLauncher {
         var errorDescription: String? { message }
     }
 
-    /// 세션의 작업 폴더에서 `claude --resume <id>` (Codex는 `codex resume <id>`) 를 새 터미널 창으로 실행한다.
-    static func resume(_ session: SessionSummary, in app: TerminalApp) throws {
+    /// 세션을 tterm에서 창 없이(detach) 이어 연다. 보려면 tterm에서 다시 붙이거나 "터미널로 이동"을 누른다.
+    static func resumeDetached(_ session: SessionSummary) throws {
+        let (cwd, command) = try resumeTarget(session)
+        let script = try writeResumeScript(session, cwd: cwd, command: command)
+        guard TtermControl.open(path: script.path, detached: true) else {
+            throw LaunchError(message: "tterm에 detach로 열기를 요청하지 못했습니다. tterm이 실행 중인지 확인하세요.")
+        }
+    }
+
+    private static func resumeTarget(_ session: SessionSummary) throws -> (cwd: String, command: String) {
         guard let cwd = session.cwd else {
             throw LaunchError(message: "이 세션의 작업 폴더를 알 수 없습니다.")
         }
@@ -34,18 +42,28 @@ enum TerminalLauncher {
         guard FileManager.default.fileExists(atPath: cwd, isDirectory: &isDir), isDir.boolValue else {
             throw LaunchError(message: "작업 폴더가 더 이상 존재하지 않습니다.\n\(cwd)")
         }
-        let command = session.source.resumeInvocation(sessionId: session.sessionId)
+        return (cwd, session.source.resumeInvocation(sessionId: session.sessionId))
+    }
+
+    private static func writeResumeScript(_ session: SessionSummary, cwd: String, command: String) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("AIWork", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let script = dir.appendingPathComponent("resume-\(projectKey(forPath: session.sessionId)).command")
+        // 로그인+대화형 셸로 실행해 사용자의 PATH 설정(.zshrc 등)이 적용되게 한다.
+        let body = "#!/bin/zsh\ncd \(shellQuote(cwd)) || exit 1\nexec /bin/zsh -ilc \(shellQuote(command))\n"
+        try body.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        return script
+    }
+
+    /// 세션의 작업 폴더에서 `claude --resume <id>` (Codex는 `codex resume <id>`) 를 새 터미널 창으로 실행한다.
+    static func resume(_ session: SessionSummary, in app: TerminalApp) throws {
+        let (cwd, command) = try resumeTarget(session)
 
         switch app {
         case .tterm, .terminal:
             // 두 앱 모두 `.command` 스크립트를 열면 새 창에서 실행한다.
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("AIWork", isDirectory: true)
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let script = dir.appendingPathComponent("resume-\(projectKey(forPath: session.sessionId)).command")
-            // 로그인+대화형 셸로 실행해 사용자의 PATH 설정(.zshrc 등)이 적용되게 한다.
-            let body = "#!/bin/zsh\ncd \(shellQuote(cwd)) || exit 1\nexec /bin/zsh -ilc \(shellQuote(command))\n"
-            try body.write(to: script, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+            let script = try writeResumeScript(session, cwd: cwd, command: command)
             try run("/usr/bin/open", ["-a", app == .tterm ? "tterm" : "Terminal", script.path])
 
         case .alacritty:
