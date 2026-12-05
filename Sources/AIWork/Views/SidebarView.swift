@@ -9,9 +9,19 @@ struct SidebarView: View {
     @State private var renaming: Project?
     @State private var deleting: Project?
     @State private var errorMessage: String?
+    /// 기타 폴더 접기 상태와 즐겨찾기(폴더 경로, 줄바꿈으로 구분)
+    @AppStorage("sidebar.otherFoldersExpanded") private var otherFoldersExpanded = true
+    @AppStorage("sidebar.favoriteFolders") private var favoriteFoldersRaw = ""
+
+    private var favoritePaths: [String] {
+        favoriteFoldersRaw.split(separator: "\n").map(String.init)
+    }
 
     var body: some View {
         let looseFolders = store.projects().filter { projects.project(forPath: $0.path) == nil }
+        let favorites = favoritePaths
+        let favoriteFolders = favorites.compactMap { path in looseFolders.first { $0.path == path } }
+        let otherFolders = looseFolders.filter { !favorites.contains($0.path) }
         List(selection: $selection) {
             Section("지금") {
                 Label("실행 중", systemImage: "bolt.fill")
@@ -47,25 +57,22 @@ struct SidebarView: View {
                         .help("새 프로젝트")
                 }
             }
-            Section("기타 폴더") {
-                ForEach(looseFolders) { folder in
-                    Label {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(folder.name)
-                                .lineLimit(1)
-                            Text(abbreviateHome(folder.path))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.head)
-                        }
-                    } icon: {
-                        Image(systemName: "folder")
+            if !favoriteFolders.isEmpty {
+                Section("즐겨찾기") {
+                    ForEach(favoriteFolders) { folder in
+                        folderRow(folder, icon: "star.fill")
                     }
-                    .badge(folder.count)
-                    .tag(SidebarItem.folder(folder.id))
-                    .help(folder.path)
-                    .contextMenu { folderMenu(folder) }
+                    .onMove { from, to in
+                        var paths = favoriteFolders.map(\.path)
+                        paths.move(fromOffsets: from, toOffset: to)
+                        // 지금 목록에 없는 즐겨찾기(세션 기록이 사라진 폴더 등)는 뒤에 그대로 남긴다
+                        favoriteFoldersRaw = (paths + favorites.filter { !paths.contains($0) }).joined(separator: "\n")
+                    }
+                }
+            }
+            Section("기타 폴더", isExpanded: $otherFoldersExpanded) {
+                ForEach(otherFolders) { folder in
+                    folderRow(folder, icon: "folder")
                 }
             }
         }
@@ -108,8 +115,44 @@ struct SidebarView: View {
         Button("삭제…", role: .destructive) { deleting = project }
     }
 
+    private func folderRow(_ folder: ProjectGroup, icon: String) -> some View {
+        Label {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(folder.name)
+                    .lineLimit(1)
+                Text(abbreviateHome(folder.path))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+            }
+        } icon: {
+            if icon == "star.fill" {
+                Image(systemName: icon).foregroundStyle(.yellow)
+            } else {
+                Image(systemName: icon)
+            }
+        }
+        .badge(folder.count)
+        .tag(SidebarItem.folder(folder.id))
+        .help(folder.path)
+        .contextMenu { folderMenu(folder) }
+    }
+
+    private func toggleFavorite(_ folder: ProjectGroup) {
+        var paths = favoritePaths
+        if let i = paths.firstIndex(of: folder.path) { paths.remove(at: i) } else { paths.append(folder.path) }
+        favoriteFoldersRaw = paths.joined(separator: "\n")
+    }
+
     @ViewBuilder
     private func folderMenu(_ folder: ProjectGroup) -> some View {
+        if favoritePaths.contains(folder.path) {
+            Button("즐겨찾기에서 빼기") { toggleFavorite(folder) }
+        } else {
+            Button("즐겨찾기에 추가") { toggleFavorite(folder) }
+        }
+        Divider()
         Button("이 폴더로 프로젝트 만들기") { createProject(from: folder) }
         if !projects.projects.isEmpty {
             Menu("프로젝트에 추가") {
