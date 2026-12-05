@@ -39,7 +39,7 @@ enum TerminalLauncher {
         switch app {
         case .tterm, .terminal:
             // 두 앱 모두 `.command` 스크립트를 열면 새 창에서 실행한다.
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ClaudeSessions", isDirectory: true)
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("AIWork", isDirectory: true)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let script = dir.appendingPathComponent("resume-\(projectKey(forPath: session.sessionId)).command")
             // 로그인+대화형 셸로 실행해 사용자의 PATH 설정(.zshrc 등)이 적용되게 한다.

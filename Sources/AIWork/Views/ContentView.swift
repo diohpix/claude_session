@@ -45,7 +45,7 @@ struct ContentView: View {
                 )
             }
         }
-        .navigationTitle("AI Sessions")
+        .navigationTitle("AI Work")
         // 삭제 요청은 묻지 않고 바로 휴지통으로 옮긴다 (휴지통에서 되돌릴 수 있다).
         .onChange(of: store.pendingDelete) { _, sessions in
             guard !sessions.isEmpty else { return }

@@ -11,7 +11,7 @@ enum Main {
             Notifier.shared.check()
             return
         }
-        ClaudeSessionsApp.main()
+        AIWorkApp.main()
     }
 
     /// 화면 없이 스캔 결과만 출력한다 (점검용).
@@ -48,11 +48,11 @@ enum Main {
     }
 }
 
-struct ClaudeSessionsApp: App {
+struct AIWorkApp: App {
     @State private var store = SessionStore()
 
     var body: some Scene {
-        WindowGroup("AI Sessions") {
+        WindowGroup("AI Work") {
             ContentView()
                 .environment(store)
                 .frame(minWidth: 900, minHeight: 480)
