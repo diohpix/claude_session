@@ -69,7 +69,7 @@ Claude Code와 Codex CLI로 하는 작업을 한 창에서 보고 이어 가는 
 open "AI Work.app"
 ```
 
-릴리스 빌드를 한 뒤 `AI Work.app` 을 만들고 ad-hoc 서명을 합니다.
+릴리스 빌드를 한 뒤 `AI Work.app` 을 만들고 ad-hoc 서명을 합니다. 앱 아이콘(강아지)은 `swift scripts/make-icon.swift` 로 코드에서 그려 `Resources/AppIcon.icns` 에 저장합니다.
 
 번들 없이 바로 실행하려면:
 

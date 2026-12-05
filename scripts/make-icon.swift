@@ -1,10 +1,10 @@
-// 앱 아이콘(AppIcon.icns)을 코드로 그린다.
-// 사용법: swift scripts/make-icon.swift  → Resources/AppIcon.icns 생성
+// 앱 아이콘(AppIcon.icns)을 코드로 그린다: 강아지 얼굴.
+// 사용법: swift scripts/make-icon.swift  → Resources/AppIcon.icns, Resources/AppIcon.png 생성
 import AppKit
 
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
 let outDir = root.appendingPathComponent("Resources")
-let iconset = FileManager.default.temporaryDirectory.appendingPathComponent("AppIcon.iconset")
+let iconset = FileManager.default.temporaryDirectory.appendingPathComponent("AIWorkIcon.iconset")
 
 func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> NSColor {
     NSColor(srgbRed: CGFloat((hex >> 16) & 0xff) / 255,
@@ -12,85 +12,123 @@ func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> NSColor {
             blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
 }
 
-/// 말풍선: 둥근 사각형 + 아래쪽 꼬리.
-func bubble(_ r: NSRect, radius: CGFloat, tailLeft: Bool) -> NSBezierPath {
-    let p = NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius)
-    let tail = NSBezierPath()
-    let w = r.width * 0.16
-    let x = tailLeft ? r.minX + r.width * 0.16 : r.maxX - r.width * 0.16 - w
-    tail.move(to: NSPoint(x: x, y: r.minY + 2))
-    tail.line(to: NSPoint(x: tailLeft ? x - w * 0.35 : x + w * 1.35, y: r.minY - w * 0.9))
-    tail.line(to: NSPoint(x: x + w, y: r.minY + 2))
-    tail.close()
-    p.append(tail)
-    return p
+/// 중심과 반지름으로 타원
+func oval(_ cx: CGFloat, _ cy: CGFloat, _ rx: CGFloat, _ ry: CGFloat) -> NSBezierPath {
+    NSBezierPath(ovalIn: NSRect(x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2))
 }
 
-func textLines(in r: NSRect, widths: [CGFloat], color c: NSColor) {
-    let h = r.height / (CGFloat(widths.count) * 2 - 1)
-    c.setFill()
-    for (i, w) in widths.enumerated() {
-        let y = r.maxY - h - CGFloat(i) * h * 2
-        NSBezierPath(roundedRect: NSRect(x: r.minX, y: y, width: r.width * w, height: h),
-                     xRadius: h / 2, yRadius: h / 2).fill()
-    }
+/// 회전한 타원 (귀)
+func rotatedOval(_ cx: CGFloat, _ cy: CGFloat, _ rx: CGFloat, _ ry: CGFloat, degrees: CGFloat) -> NSBezierPath {
+    let p = oval(0, 0, rx, ry)
+    var t = AffineTransform(translationByX: cx, byY: cy)
+    t.rotate(byDegrees: degrees)
+    p.transform(using: t)
+    return p
 }
 
 func draw(size s: CGFloat) {
     let k = s / 1024
-    func R(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> NSRect {
-        NSRect(x: x * k, y: y * k, width: w * k, height: h * k)
-    }
+    func P(_ v: CGFloat) -> CGFloat { v * k }
 
-    // 바탕: macOS 아이콘 격자(1024 중 824)에 맞춘 둥근 사각형.
-    let plate = R(100, 100, 824, 824)
-    let platePath = NSBezierPath(roundedRect: plate, xRadius: 185 * k, yRadius: 185 * k)
+    // 배경: macOS 아이콘 격자 (824pt 둥근 사각형, 여백 100)
+    let bg = NSRect(x: P(100), y: P(100), width: P(824), height: P(824))
+    let bgPath = NSBezierPath(roundedRect: bg, xRadius: P(185), yRadius: P(185))
     NSGraphicsContext.saveGraphicsState()
     let shadow = NSShadow()
-    shadow.shadowColor = color(0x000000, 0.3)
-    shadow.shadowBlurRadius = 20 * k
-    shadow.shadowOffset = NSSize(width: 0, height: -8 * k)
+    shadow.shadowColor = NSColor.black.withAlphaComponent(0.25)
+    shadow.shadowBlurRadius = P(18)
+    shadow.shadowOffset = NSSize(width: 0, height: -P(8))
     shadow.set()
-    color(0x2B2D6E).setFill()
-    platePath.fill()
+    color(0x7EC8F2).setFill()
+    bgPath.fill()
     NSGraphicsContext.restoreGraphicsState()
-    NSGradient(colors: [color(0x5B5FEF), color(0x2E2A8A)])!.draw(in: platePath, angle: -90)
+    NSGradient(starting: color(0x9AD8FA), ending: color(0x4FA3E0))!.draw(in: bgPath, angle: -90)
 
-    // 뒤쪽 말풍선(사용자): 반투명 흰색, 오른쪽 위.
-    let back = R(330, 520, 470, 290)
-    color(0xFFFFFF, 0.28).setFill()
-    bubble(back, radius: 70 * k, tailLeft: true).fill()
-    textLines(in: back.insetBy(dx: 70 * k, dy: 85 * k), widths: [1, 0.6], color: color(0xFFFFFF, 0.55))
+    let cx = P(512)
 
-    // 앞쪽 말풍선(AI): 흰색, 왼쪽 아래.
-    let front = R(205, 250, 520, 320)
-    NSGraphicsContext.saveGraphicsState()
-    let s2 = NSShadow()
-    s2.shadowColor = color(0x000000, 0.25)
-    s2.shadowBlurRadius = 24 * k
-    s2.shadowOffset = NSSize(width: 0, height: -10 * k)
-    s2.set()
-    color(0xFFFFFF).setFill()
-    bubble(front, radius: 76 * k, tailLeft: true).fill()
-    NSGraphicsContext.restoreGraphicsState()
-    textLines(in: front.insetBy(dx: 78 * k, dy: 88 * k), widths: [1, 0.82, 0.5], color: color(0x4B4FD6, 0.85))
+    // 귀 (뒤)
+    let earColor = color(0x8A5A34)
+    earColor.setFill()
+    rotatedOval(cx - P(225), P(540), P(95), P(185), degrees: -18).fill()
+    rotatedOval(cx + P(225), P(540), P(95), P(185), degrees: 18).fill()
 
-    // 실행 중인 세션 표시: 초록 점.
-    let dot = R(640, 485, 120, 120)
-    color(0xFFFFFF).setFill()
-    NSBezierPath(ovalIn: dot.insetBy(dx: -14 * k, dy: -14 * k)).fill()
-    color(0x34C759).setFill()
-    NSBezierPath(ovalIn: dot).fill()
+    // 머리
+    let head = oval(cx, P(500), P(255), P(240))
+    NSGradient(starting: color(0xF2C38B), ending: color(0xDDA061))!.draw(in: head, angle: -90)
+
+    // 이마 무늬
+    color(0xFFF3E2).setFill()
+    oval(cx, P(610), P(48), P(90)).fill()
+
+    // 주둥이
+    color(0xFFF3E2).setFill()
+    oval(cx, P(395), P(150), P(115)).fill()
+
+    // 눈
+    for dx in [-P(105), P(105)] {
+        color(0x2B1D14).setFill()
+        oval(cx + dx, P(520), P(34), P(40)).fill()
+        NSColor.white.setFill()
+        oval(cx + dx + P(11), P(535), P(11), P(12)).fill()
+    }
+
+    // 볼 홍조
+    color(0xF28C8C, 0.45).setFill()
+    oval(cx - P(185), P(420), P(38), P(24)).fill()
+    oval(cx + P(185), P(420), P(38), P(24)).fill()
+
+    // 혀
+    let tongue = NSBezierPath(roundedRect: NSRect(x: cx - P(38), y: P(275), width: P(76), height: P(95)),
+                              xRadius: P(38), yRadius: P(38))
+    color(0xF2707A).setFill()
+    tongue.fill()
+    color(0xD9505C).setStroke()
+    let mid = NSBezierPath()
+    mid.move(to: NSPoint(x: cx, y: P(345)))
+    mid.line(to: NSPoint(x: cx, y: P(300)))
+    mid.lineWidth = P(5)
+    mid.lineCapStyle = .round
+    mid.stroke()
+
+    // 입 (w 모양)
+    let mouth = NSBezierPath()
+    mouth.move(to: NSPoint(x: cx - P(70), y: P(375)))
+    mouth.curve(to: NSPoint(x: cx, y: P(375)),
+                controlPoint1: NSPoint(x: cx - P(55), y: P(335)), controlPoint2: NSPoint(x: cx - P(10), y: P(335)))
+    mouth.curve(to: NSPoint(x: cx + P(70), y: P(375)),
+                controlPoint1: NSPoint(x: cx + P(10), y: P(335)), controlPoint2: NSPoint(x: cx + P(55), y: P(335)))
+    mouth.move(to: NSPoint(x: cx, y: P(375)))
+    mouth.line(to: NSPoint(x: cx, y: P(410)))
+    mouth.lineWidth = P(10)
+    mouth.lineCapStyle = .round
+    mouth.lineJoinStyle = .round
+    color(0x2B1D14).setStroke()
+    mouth.stroke()
+
+    // 코
+    let nose = NSBezierPath()
+    nose.move(to: NSPoint(x: cx - P(48), y: P(455)))
+    nose.curve(to: NSPoint(x: cx + P(48), y: P(455)),
+               controlPoint1: NSPoint(x: cx - P(30), y: P(475)), controlPoint2: NSPoint(x: cx + P(30), y: P(475)))
+    nose.curve(to: NSPoint(x: cx, y: P(405)),
+               controlPoint1: NSPoint(x: cx + P(50), y: P(430)), controlPoint2: NSPoint(x: cx + P(20), y: P(405)))
+    nose.curve(to: NSPoint(x: cx - P(48), y: P(455)),
+               controlPoint1: NSPoint(x: cx - P(20), y: P(405)), controlPoint2: NSPoint(x: cx - P(50), y: P(430)))
+    nose.close()
+    color(0x2B1D14).setFill()
+    nose.fill()
+    NSColor.white.withAlphaComponent(0.55).setFill()
+    oval(cx - P(15), P(452), P(14), P(7)).fill()
 }
 
-func png(pixels: Int) -> Data {
-    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
+func png(size: Int) -> Data {
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size,
                                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    rep.size = NSSize(width: size, height: size)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    NSGraphicsContext.current?.imageInterpolation = .high
-    draw(size: CGFloat(pixels))
+    draw(size: CGFloat(size))
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!
 }
@@ -100,14 +138,14 @@ try? fm.removeItem(at: iconset)
 try fm.createDirectory(at: iconset, withIntermediateDirectories: true)
 try fm.createDirectory(at: outDir, withIntermediateDirectories: true)
 for base in [16, 32, 128, 256, 512] {
-    try png(pixels: base).write(to: iconset.appendingPathComponent("icon_\(base)x\(base).png"))
-    try png(pixels: base * 2).write(to: iconset.appendingPathComponent("icon_\(base)x\(base)@2x.png"))
+    try png(size: base).write(to: iconset.appendingPathComponent("icon_\(base)x\(base).png"))
+    try png(size: base * 2).write(to: iconset.appendingPathComponent("icon_\(base)x\(base)@2x.png"))
 }
-let out = outDir.appendingPathComponent("AppIcon.icns")
+try png(size: 1024).write(to: outDir.appendingPathComponent("AppIcon.png"))
+
 let task = Process()
 task.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
-task.arguments = ["-c", "icns", iconset.path, "-o", out.path]
+task.arguments = ["-c", "icns", iconset.path, "-o", outDir.appendingPathComponent("AppIcon.icns").path]
 try task.run()
 task.waitUntilExit()
-try png(pixels: 1024).write(to: fm.temporaryDirectory.appendingPathComponent("AppIcon-preview.png"))
-print(task.terminationStatus == 0 ? "생성: \(out.path)" : "iconutil 실패")
+print(task.terminationStatus == 0 ? "완료: Resources/AppIcon.icns" : "iconutil 실패")
