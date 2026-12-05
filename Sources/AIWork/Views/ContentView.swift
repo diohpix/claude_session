@@ -1,13 +1,29 @@
 import SwiftUI
 
+/// 3단 구성: 사이드바 | 목록 | 상세.
+/// - 지금(실행 중·입력 대기·전체)과 기타 폴더: 세션 목록 → 대화
+/// - 프로젝트: 작업 디렉터리·문서·계획·작업 세션·연결되지 않은 세션 → 각각의 상세
 struct ContentView: View {
     @Environment(SessionStore.self) private var store
-    @Environment(ProjectStore.self) private var projects
+    @EnvironmentObject private var projects: ProjectStore
+    @SceneStorage("sidebar") private var savedFilter: String?
     @State private var filter: SidebarItem? = .live
     /// 도구 필터 (nil = 모두)
     @State private var source: SessionSource?
     @State private var selection: Set<SessionSummary.ID> = []
     @State private var query = ""
+
+    // 프로젝트 화면의 선택 (하나만)
+    @State private var docID: UUID?
+    @State private var workSessionID: String?
+    @State private var planID: UUID?
+    @State private var changeSelection: ChangeSelection?
+    @State private var looseSession: SessionSummary.ID?
+
+    private var projectID: UUID? {
+        if case .project(let id) = filter { return id }
+        return nil
+    }
 
     private var filtered: [SessionSummary] {
         let q = query.trimmingCharacters(in: .whitespaces)
@@ -29,27 +45,33 @@ struct ContentView: View {
     var body: some View {
         NavigationSplitView {
             SidebarView(selection: $filter)
-                .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 360)
+                .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 360)
         } content: {
-            VStack(spacing: 0) {
-                if case .project(let id) = filter, let project = projects.projects.first(where: { $0.id == id }) {
-                    ProjectFoldersView(project: project)
-                    Divider()
+            Group {
+                if let projectID {
+                    DocumentListView(projectID: projectID, selection: $docID,
+                                     selectedSession: $workSessionID, selectedPlan: $planID,
+                                     changeSelection: $changeSelection, looseSession: $looseSession,
+                                     search: query)
+                } else {
+                    SessionListView(sessions: filtered, selection: $selection)
+                        .toolbar {
+                            Picker("도구", selection: $source) {
+                                Text("모든 도구").tag(SessionSource?.none)
+                                ForEach(SessionSource.allCases, id: \.self) { Text($0.title).tag(SessionSource?.some($0)) }
+                            }
+                            .pickerStyle(.segmented)
+                            .help("도구로 거르기")
+                        }
                 }
-                SessionListView(sessions: filtered, selection: $selection)
             }
-            .navigationSplitViewColumnWidth(min: 300, ideal: 400, max: 600)
-            .searchable(text: $query, placement: .toolbar, prompt: "제목, 요청, 경로 검색")
-            .toolbar {
-                Picker("도구", selection: $source) {
-                    Text("모든 도구").tag(SessionSource?.none)
-                    ForEach(SessionSource.allCases, id: \.self) { Text($0.title).tag(SessionSource?.some($0)) }
-                }
-                .pickerStyle(.segmented)
-                .help("도구로 거르기")
-            }
+            .navigationSplitViewColumnWidth(min: 300, ideal: 380, max: 600)
+            .searchable(text: $query, placement: .toolbar,
+                        prompt: projectID == nil ? "제목, 요청, 경로 검색" : "문서 제목, 내용, URL 검색")
         } detail: {
-            if selection.count == 1, let s = store.sessions.first(where: { selection.contains($0.id) }) {
+            if let projectID {
+                projectDetail(projectID)
+            } else if selection.count == 1, let s = store.sessions.first(where: { selection.contains($0.id) }) {
                 TranscriptView(session: s)
                     .id(s.id)
             } else if selection.count > 1 {
@@ -63,6 +85,16 @@ struct ContentView: View {
             }
         }
         .navigationTitle("AI Work")
+        .onChange(of: filter) {
+            docID = nil; workSessionID = nil; planID = nil; changeSelection = nil; looseSession = nil
+            savedFilter = filter.flatMap(Self.encode)
+        }
+        .onChange(of: docID) { if docID != nil { workSessionID = nil; planID = nil; changeSelection = nil; looseSession = nil } }
+        .onChange(of: changeSelection) { if changeSelection != nil { docID = nil; planID = nil; looseSession = nil } }
+        .onChange(of: looseSession) { if looseSession != nil { docID = nil; workSessionID = nil; planID = nil; changeSelection = nil } }
+        .onAppear {
+            if let restored = savedFilter.flatMap(Self.decode) { filter = restored }
+        }
         // 삭제 요청은 묻지 않고 바로 휴지통으로 옮긴다 (휴지통에서 되돌릴 수 있다).
         .onChange(of: store.pendingDelete) { _, sessions in
             guard !sessions.isEmpty else { return }
@@ -79,56 +111,52 @@ struct ContentView: View {
             Text(store.errorMessage ?? "")
         }
     }
-}
 
-/// 프로젝트를 골랐을 때 목록 위에 보이는 작업 디렉터리 패널.
-private struct ProjectFoldersView: View {
-    @Environment(ProjectStore.self) private var projects
-    let project: Project
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("작업 디렉터리")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("추가", systemImage: "plus") {
-                    projects.addFolders(ProjectStore.pickFolders(message: "\(project.name)에 추가할 작업 디렉터리를 고르세요"), to: project.id)
-                }
-                .buttonStyle(.borderless)
-                .font(.caption)
+    @ViewBuilder
+    private func projectDetail(_ projectID: UUID) -> some View {
+        let project = projects.project(projectID)
+        if let looseSession, let s = store.sessions.first(where: { $0.id == looseSession }) {
+            TranscriptView(session: s)
+                .id(s.id)
+        } else if let changeSelection, let project,
+                  let session = project.workSessions?.first(where: { $0.id == changeSelection.sessionID }) {
+            switch changeSelection {
+            case .file(_, let path): FileDiffView(session: session, path: path).id(changeSelection)
+            case .review(_, let round): ReviewDetailView(session: session, round: round).id(changeSelection)
             }
-            ForEach(project.folders, id: \.self) { folder in
-                HStack(spacing: 6) {
-                    Image(systemName: "folder")
-                        .foregroundStyle(.secondary)
-                    Text(abbreviateHome(folder))
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                    if !FileManager.default.fileExists(atPath: folder) {
-                        Text("없음")
-                            .font(.caption2)
-                            .foregroundStyle(.red)
-                    }
-                    Spacer()
-                }
-                .font(.callout)
-                .contextMenu {
-                    Button("Finder에서 보기") {
-                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder)])
-                    }
-                    Button("프로젝트에서 빼기", role: .destructive) {
-                        projects.removeFolder(folder, from: project.id)
-                    }
-                }
-            }
-            Text("이 폴더들 아래에서 연 Claude·Codex 세션이 이 프로젝트에 모입니다.")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+        } else if let planID, let project, project.planSessions?.contains(where: { $0.id == planID }) == true {
+            PlanDetailView(projectID: project.id, planID: planID) { self.planID = nil }
+                .id(planID)
+        } else if let workSessionID, let project,
+                  let session = project.workSessions?.first(where: { $0.id == workSessionID }) {
+            SessionDetailView(project: project, session: session)
+                .id(session.id)
+        } else {
+            DocumentDetailView(projectID: projectID, docID: docID)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+    }
+
+    /// 사이드바 선택을 창 상태로 저장 (프로젝트는 ID, 기타 폴더는 키)
+    private static func encode(_ item: SidebarItem) -> String {
+        switch item {
+        case .live: return "live"
+        case .waiting: return "waiting"
+        case .all: return "all"
+        case .project(let id): return "project:" + id.uuidString
+        case .folder(let dir): return "folder:" + dir
+        }
+    }
+
+    private static func decode(_ text: String) -> SidebarItem? {
+        switch text {
+        case "live": return .live
+        case "waiting": return .waiting
+        case "all": return .all
+        default:
+            if text.hasPrefix("project:") { return UUID(uuidString: String(text.dropFirst(8))).map(SidebarItem.project) }
+            if text.hasPrefix("folder:") { return .folder(String(text.dropFirst(7))) }
+            return nil
+        }
     }
 }
 

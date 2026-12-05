@@ -55,10 +55,10 @@ enum CodexTranscriptParser {
 
     // MARK: - 전체 대화
 
-    static func messages(url: URL) -> [ChatMessage] {
+    static func messages(url: URL) -> [TranscriptMessage] {
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return [] }
         let iso = TranscriptParser.makeISOFormatter()
-        var out: [ChatMessage] = []
+        var out: [TranscriptMessage] = []
 
         TranscriptParser.forEachLine(in: data) { line in
             guard TranscriptParser.contains(line, mItem),
@@ -73,7 +73,7 @@ enum CodexTranscriptParser {
                 switch p["role"] as? String {
                 case "user":
                     guard let t = userText(obj) else { return }
-                    out.append(ChatMessage(id: out.count, role: .user, text: t, tools: [], timestamp: ts))
+                    out.append(TranscriptMessage(id: out.count, role: .user, text: t, tools: [], timestamp: ts))
                     return
                 case "assistant":
                     text = blockTexts(p).joined(separator: "\n\n")
@@ -93,7 +93,7 @@ enum CodexTranscriptParser {
                 merged.tools += tools
                 out[out.count - 1] = merged
             } else {
-                out.append(ChatMessage(id: out.count, role: .assistant, text: text, tools: tools, timestamp: ts))
+                out.append(TranscriptMessage(id: out.count, role: .assistant, text: text, tools: tools, timestamp: ts))
             }
         }
         return out
@@ -128,7 +128,7 @@ enum CodexTranscriptParser {
 }
 
 extension SessionSource {
-    func messages(url: URL) -> [ChatMessage] {
+    func messages(url: URL) -> [TranscriptMessage] {
         switch self {
         case .claude: return TranscriptParser.messages(url: url)
         case .codex: return CodexTranscriptParser.messages(url: url)
@@ -137,7 +137,7 @@ extension SessionSource {
 }
 
 extension SessionSummary {
-    func loadMessages() -> [ChatMessage] {
+    func loadMessages() -> [TranscriptMessage] {
         fileURL.map { source.messages(url: $0) } ?? []
     }
 }

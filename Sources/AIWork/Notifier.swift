@@ -35,6 +35,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         )
     }
 
+    /// 작업 기능(완료 신호, 리뷰, 입력 필요)의 알림. 설정의 "대기 알림" 스위치와 상관없이 보낸다.
+    static func post(title: String, body: String) {
+        shared.deliver(id: UUID().uuidString, title: title, body: body, pid: nil)
+    }
+
     private func deliver(id: String, title: String, body: String, pid: Int32?) {
         systemAuthorized { authorized in
             if authorized {

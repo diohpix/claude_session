@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// tterm 제어 소켓 클라이언트.
@@ -81,5 +82,59 @@ enum TtermControl {
             reply.append(buf, count: n)
         }
         return reply.prefix(while: { $0 != 0x0A })
+    }
+
+    // MARK: 작업 세션용 (짧은 제한 시간, 결과는 Bool)
+    // - detach: 터미널을 창에서 떼어 낸다 (claude 는 계속 실행)
+    // - focus: 터미널을 앞으로 (떼어 낸 터미널이면 새 창으로 연다)
+
+    @discardableResult
+    static func detach(tty: String) -> Bool { quickSend(["cmd": "detach", "tty": tty]) }
+
+    @discardableResult
+    static func focus(tty: String) -> Bool { quickSend(["cmd": "focus", "tty": tty]) }
+
+    /// 스크립트를 새 터미널에서 실행한다. detached 면 창 없이 (보이려면 focus).
+    static func open(path: String, detached: Bool) -> Bool {
+        quickSend(["cmd": "open", "path": path, "detached": detached])
+    }
+
+    /// 요청을 보내고 `"ok":true` 인지 돌려준다. (tterm 이 없거나 명령을 모르면 false)
+    private static func quickSend(_ request: [String: Any]) -> Bool {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var tv = timeval(tv_sec: 1, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let path = Array(socketPath.utf8)
+        guard path.count < MemoryLayout.size(ofValue: addr.sun_path) else { return false }
+        withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+            buf.copyBytes(from: path)
+            buf[path.count] = 0
+        }
+        let connected = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard connected == 0,
+              var line = try? JSONSerialization.data(withJSONObject: request) else { return false }
+        line.append(0x0A)
+        let written = line.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+        guard written == line.count else { return false }
+
+        var reply = Data()
+        var buf = [UInt8](repeating: 0, count: 4096)
+        while !reply.contains(0x0A) {
+            let n = read(fd, &buf, buf.count)
+            guard n > 0 else { break }
+            reply.append(contentsOf: buf[0..<n])
+        }
+        let obj = (try? JSONSerialization.jsonObject(with: reply.prefix { $0 != 0x0A })) as? [String: Any]
+        return obj?["ok"] as? Bool == true
     }
 }

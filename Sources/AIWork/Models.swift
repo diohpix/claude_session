@@ -115,7 +115,7 @@ struct ProjectGroup: Identifiable, Hashable {
     let latest: Date
 }
 
-struct ChatMessage: Identifiable, Hashable {
+struct TranscriptMessage: Identifiable, Hashable {
     enum Role { case user, assistant }
     let id: Int
     let role: Role

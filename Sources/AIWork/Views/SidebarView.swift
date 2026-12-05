@@ -2,11 +2,13 @@ import SwiftUI
 
 struct SidebarView: View {
     @Environment(SessionStore.self) private var store
-    @Environment(ProjectStore.self) private var projects
+    @EnvironmentObject private var projects: ProjectStore
     @Binding var selection: SidebarItem?
 
+    @State private var showNewProject = false
     @State private var renaming: Project?
-    @State private var newName = ""
+    @State private var deleting: Project?
+    @State private var errorMessage: String?
 
     var body: some View {
         let looseFolders = store.projects().filter { projects.project(forPath: $0.path) == nil }
@@ -24,14 +26,14 @@ struct SidebarView: View {
             }
             Section {
                 ForEach(projects.projects) { project in
-                    Label(project.name, systemImage: "square.stack.3d.up")
-                        .badge(store.sessions.count { projects.project(forPath: $0.cwd)?.id == project.id })
+                    ProjectRow(project: project, running: project.documents.contains { projects.isRunning($0.id) })
                         .tag(SidebarItem.project(project.id))
-                        .help(project.folders.map(abbreviateHome).joined(separator: "\n"))
+                        .help(([abbreviatePath(project.directory.path)] + (project.workDirectoryPaths ?? []).map(abbreviateHome))
+                            .joined(separator: "\n"))
                         .contextMenu { projectMenu(project) }
                 }
                 if projects.projects.isEmpty {
-                    Text("+ 를 눌러 작업 디렉터리로 프로젝트를 만드세요")
+                    Text("+ 버튼으로 프로젝트를 만들거나, 기타 폴더를 오른쪽 클릭해 프로젝트로 만드세요")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -39,10 +41,10 @@ struct SidebarView: View {
                 HStack {
                     Text("프로젝트")
                     Spacer()
-                    Button("프로젝트 만들기", systemImage: "plus") { createProject(folders: nil) }
+                    Button("새 프로젝트", systemImage: "plus") { showNewProject = true }
                         .labelStyle(.iconOnly)
                         .buttonStyle(.borderless)
-                        .help("작업 디렉터리를 골라 프로젝트 만들기")
+                        .help("새 프로젝트")
                 }
             }
             Section("기타 폴더") {
@@ -68,42 +70,67 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
-        .alert("프로젝트 이름 변경", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("이름", text: $newName)
-            Button("변경") {
-                if let renaming { projects.rename(renaming.id, to: newName) }
-                renaming = nil
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                if let error = projects.loadError {
+                    Text(error).font(.caption).foregroundStyle(.red).padding(8)
+                }
+                Divider()
+                // 클릭하면 설정 창 (토큰 입력)
+                SettingsLink {
+                    DoorayStatusRow()
+                        .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 4)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                UsageSection()
+                    .padding(.horizontal, 12).padding(.bottom, 8)
             }
-            Button("취소", role: .cancel) { renaming = nil }
+        }
+        .sheet(isPresented: $showNewProject) {
+            NewProjectSheet { id in selection = .project(id) }
+        }
+        .sheet(item: $renaming) { project in
+            RenameProjectSheet(project: project)
+        }
+        .confirmationDialog("프로젝트를 삭제할까요?", isPresented: Binding(
+            get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { project in
+            Button("삭제", role: .destructive) { delete(project) }
+            Button("취소", role: .cancel) { deleting = nil }
+        } message: { project in
+            Text("\(project.name)\n\n목록에서 빼고 프로젝트 폴더(문서·계획·작업 기록)를 휴지통으로 옮깁니다. 작업 디렉터리의 소스코드와 세션 기록은 그대로 남습니다.")
+        }
+        .alert("오류", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? "")
         }
     }
 
     @ViewBuilder
     private func projectMenu(_ project: Project) -> some View {
-        Button("이름 변경…") {
-            newName = project.name
-            renaming = project
-        }
+        Button("이름 변경…") { renaming = project }
         Button("작업 디렉터리 추가…") {
-            let folders = ProjectStore.pickFolders(message: "\(project.name)에 추가할 작업 디렉터리를 고르세요")
-            projects.addFolders(folders, to: project.id)
+            for path in pickFolders(message: "\(project.name)에 추가할 작업 디렉터리를 고르세요") {
+                attempt { try projects.addWorkDirectory(URL(fileURLWithPath: path, isDirectory: true), to: project.id) }
+            }
         }
+        Button("Finder에서 프로젝트 폴더 열기") { projects.revealInFinder(project.directory) }
         Divider()
-        Button("목록에서 제거", role: .destructive) {
-            if selection == .project(project.id) { selection = .all }
-            projects.remove(project.id)
-        }
+        Button("삭제…", role: .destructive) { deleting = project }
     }
 
     @ViewBuilder
     private func folderMenu(_ folder: ProjectGroup) -> some View {
-        Button("이 폴더로 프로젝트 만들기") { createProject(folders: [folder.path]) }
+        Button("이 폴더로 프로젝트 만들기") { createProject(from: folder) }
         if !projects.projects.isEmpty {
             Menu("프로젝트에 추가") {
                 ForEach(projects.projects) { project in
                     Button(project.name) {
-                        projects.addFolders([folder.path], to: project.id)
-                        selection = .project(project.id)
+                        attempt {
+                            try projects.addWorkDirectory(URL(fileURLWithPath: folder.path, isDirectory: true), to: project.id)
+                            selection = .project(project.id)
+                        }
                     }
                 }
             }
@@ -113,13 +140,51 @@ struct SidebarView: View {
         }
     }
 
-    /// 폴더를 고르거나(`folders` 가 nil) 주어진 폴더로 프로젝트를 만들고, 바로 이름을 고칠 수 있게 한다.
-    private func createProject(folders: [String]?) {
-        let picked = folders ?? ProjectStore.pickFolders(message: "프로젝트의 작업 디렉터리를 고르세요 (여러 개 가능)")
-        guard let first = picked.first else { return }
-        let project = projects.add(name: (first as NSString).lastPathComponent, folders: picked)
-        selection = .project(project.id)
-        newName = project.name
-        renaming = project
+    /// 폴더 이름으로 프로젝트를 만들고 그 폴더를 작업 디렉터리로 넣는다.
+    private func createProject(from folder: ProjectGroup) {
+        attempt {
+            let id = try projects.createProject(name: folder.name)
+            try projects.addWorkDirectory(URL(fileURLWithPath: folder.path, isDirectory: true), to: id)
+            selection = .project(id)
+        }
+    }
+
+    private func delete(_ project: Project) {
+        deleting = nil
+        attempt {
+            try projects.deleteProject(project.id)
+            if selection == .project(project.id) { selection = .live }
+        }
+    }
+
+    private func attempt(_ body: () throws -> Void) {
+        do { try body() } catch { errorMessage = error.localizedDescription }
+    }
+
+    private func pickFolders(message: String) -> [String] {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = true
+        panel.message = message
+        panel.prompt = "추가"
+        guard panel.runModal() == .OK else { return [] }
+        return panel.urls.map(\.path)
+    }
+}
+
+extension ProjectStore {
+    /// 작업 폴더가 속한 프로젝트. 여러 프로젝트의 작업 디렉터리에 걸치면 더 깊은(긴) 쪽.
+    func project(forPath path: String?) -> Project? {
+        guard let path else { return nil }
+        var best: (project: Project, length: Int)?
+        for project in projects {
+            for dir in project.workDirectoryPaths ?? [] {
+                let prefix = dir.hasSuffix("/") ? dir : dir + "/"
+                guard path == dir || path.hasPrefix(prefix), dir.count > (best?.length ?? -1) else { continue }
+                best = (project, dir.count)
+            }
+        }
+        return best?.project
     }
 }

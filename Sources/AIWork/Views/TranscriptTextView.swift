@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// 대화 내용 전체를 텍스트 뷰 하나에 그린다.
+// 대화 내용 / 마크다운 문서 전체를 텍스트 뷰 하나에 그린다.
 //
 // - 마우스로 여러 줄 · 여러 메시지를 끌어서 선택하고 복사할 수 있다.
 // - TextKit 2 는 화면에 보이는 문단만 배치하므로 긴 세션에서도 창 크기를 바꿀 때 버벅이지 않는다.
@@ -22,6 +22,8 @@ private struct Edge: OptionSet {
     static let first = Edge(rawValue: 1)
     static let last = Edge(rawValue: 2)
     static let user = Edge(rawValue: 4)
+    /// 말풍선 배경 없이 문서만 그린다 (원문 보기).
+    static let bare = Edge(rawValue: 8)
 }
 
 private enum Metrics {
@@ -37,24 +39,62 @@ private enum Metrics {
     static let codeLineHeight: CGFloat = 1.2
 }
 
+/// 대화 보기에 넣는 메시지 하나. 세션 기록(`TranscriptMessage`)과 앱 안 대화(`ChatMessage`)를 같은 모양으로 바꿔 쓴다.
+struct TranscriptEntry {
+    enum Role { case user, assistant, error }
+    var role: Role
+    var text: String
+    var tools: [String] = []
+    var timestamp: Date?
+}
+
 /// 화면에 그릴 준비가 끝난 대화 내용.
 final class TranscriptDocument: @unchecked Sendable {
     let text: NSAttributedString
     var isEmpty: Bool { text.length == 0 }
-    private let messages: [ChatMessage]
-    private let source: SessionSource
+    private let entries: [TranscriptEntry]
+    private let assistantName: String
 
     /// 아주 긴 붙여넣기 때문에 화면이 멈추지 않도록 메시지 하나의 표시 길이를 제한한다.
     private static let displayLimit = 20_000
 
-    init(messages: [ChatMessage], source: SessionSource, icon: NSImage?) {
-        var builder = Builder(source: source, icon: icon)
-        for message in messages {
-            builder.append(message, limit: Self.displayLimit)
+    init(entries: [TranscriptEntry], assistantName: String, icon: NSImage?) {
+        var builder = Builder(assistantName: assistantName, icon: icon)
+        for entry in entries {
+            builder.append(entry, limit: Self.displayLimit)
         }
         text = builder.result
-        self.messages = messages
-        self.source = source
+        self.entries = entries
+        self.assistantName = assistantName
+    }
+
+    /// 세션 기록 (Claude / Codex jsonl)
+    convenience init(messages: [TranscriptMessage], source: SessionSource, icon: NSImage?) {
+        self.init(entries: messages.map {
+            TranscriptEntry(role: $0.role == .user ? .user : .assistant, text: $0.text, tools: $0.tools, timestamp: $0.timestamp)
+        }, assistantName: source.title, icon: icon)
+    }
+
+    /// 앱 안에서 나눈 대화 (문서 분석, 계획, 리뷰)
+    convenience init(messages: [ChatMessage], assistantName: String = "Claude") {
+        self.init(entries: messages.map { m in
+            let role: TranscriptEntry.Role
+            switch m.role {
+            case .user: role = .user
+            case .assistant: role = .assistant
+            case .error: role = .error
+            }
+            return TranscriptEntry(role: role, text: m.text, tools: m.toolCalls.map(\.server), timestamp: m.date)
+        }, assistantName: assistantName, icon: nil)
+    }
+
+    /// 마크다운 문서 하나 (말풍선 없음)
+    init(markdown: String) {
+        var builder = Builder(assistantName: "", icon: nil)
+        builder.appendDocument(markdown)
+        text = builder.result
+        entries = []
+        assistantName = ""
     }
 
     /// 대화 전체를 마크다운으로. 메시지 본문은 화면용으로 가공하기 전의 원문 그대로 넣는다.
@@ -64,12 +104,12 @@ final class TranscriptDocument: @unchecked Sendable {
         if let branch = session.gitBranch { lines.append("- 브랜치: `\(branch)`") }
         lines.append("- 세션: `\(session.sessionId)`")
         let time = Date.FormatStyle(date: .numeric, time: .shortened)
-        for message in messages {
-            var heading = "## " + (message.role == .user ? "나" : source.title)
-            if let timestamp = message.timestamp { heading += " · " + timestamp.formatted(time) }
-            lines += ["", "---", "", heading, "", message.text.trimmingCharacters(in: .newlines)]
-            if !message.tools.isEmpty {
-                lines += ["", "_도구: \(toolSummary(message.tools))_"]
+        for entry in entries {
+            var heading = "## " + (entry.role == .user ? "나" : entry.role == .error ? "오류" : assistantName)
+            if let timestamp = entry.timestamp { heading += " · " + timestamp.formatted(time) }
+            lines += ["", "---", "", heading, "", entry.text.trimmingCharacters(in: .newlines)]
+            if !entry.tools.isEmpty {
+                lines += ["", "_도구: \(toolSummary(entry.tools))_"]
             }
         }
         return lines.joined(separator: "\n") + "\n"
@@ -88,7 +128,7 @@ private func toolSummary(_ tools: [String]) -> String {
 }
 
 private struct Builder {
-    let source: SessionSource
+    let assistantName: String
     let icon: NSImage?
     let result = NSMutableAttributedString()
 
@@ -101,16 +141,32 @@ private struct Builder {
     /// 현재 메시지의 말풍선 안쪽 왼쪽 / 오른쪽 여백.
     private var leading: CGFloat = 0
     private var isUser = false
+    private var isError = false
     /// 현재 메시지가 시작된 위치 (말풍선 속성을 한꺼번에 붙이려고 기억한다).
     private var paragraphs: [NSRange] = []
 
-    init(source: SessionSource, icon: NSImage?) {
-        self.source = source
+    init(assistantName: String, icon: NSImage?) {
+        self.assistantName = assistantName
         self.icon = icon
     }
 
-    mutating func append(_ message: ChatMessage, limit: Int) {
+    /// 문서 전체를 말풍선 없이 넣는다.
+    mutating func appendDocument(_ markdown: String) {
+        isUser = false
+        isError = false
+        leading = Metrics.bubblePadding
+        paragraphs = []
+        // 원문의 HTML 주석(<!-- -->)은 숨긴다.
+        let cleaned = markdown.replacingOccurrences(of: "<!--[\\s\\S]*?-->", with: "", options: .regularExpression)
+        for block in MarkdownBlocks.blocks(cleaned) { append(block) }
+        for range in paragraphs {
+            result.addAttribute(.bubble, value: Edge.bare.rawValue, range: range)
+        }
+    }
+
+    mutating func append(_ message: TranscriptEntry, limit: Int) {
         isUser = message.role == .user
+        isError = message.role == .error
         leading = (isUser ? Metrics.userLeading : 0) + Metrics.bubblePadding
         paragraphs = []
 
@@ -129,7 +185,7 @@ private struct Builder {
             text = String(text.prefix(limit)) + "\n\n…(이하 생략)"
         }
         // 내가 붙여 넣은 로그나 명령은 `#`, `-` 같은 글자가 서식으로 바뀌면 안 되므로 줄 그대로 보여 준다.
-        let blocks = isUser ? MarkdownBlocks.plain(text) : MarkdownBlocks.blocks(text)
+        let blocks = isUser || isError ? MarkdownBlocks.plain(text) : MarkdownBlocks.blocks(text)
         for block in blocks { append(block) }
 
         if !message.tools.isEmpty {
@@ -156,18 +212,24 @@ private struct Builder {
 
     // MARK: 블록
 
-    private mutating func appendHeader(_ message: ChatMessage) {
+    private mutating func appendHeader(_ message: TranscriptEntry) {
         let line = NSMutableAttributedString()
-        if !isUser, let icon {
+        if !isUser, !isError, let icon {
             let attachment = NSTextAttachment()
             attachment.image = icon
             attachment.bounds = CGRect(x: 0, y: -3, width: 14, height: 14)
             line.append(NSAttributedString(attachment: attachment))
             line.append(NSAttributedString(string: " ", attributes: [.font: small]))
+        } else if !isUser {
+            // 아이콘이 없으면 이름 앞 색 점
+            line.append(NSAttributedString(string: "● ", attributes: [
+                .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize - 2),
+                .foregroundColor: isError ? NSColor.systemRed : NSColor.systemOrange,
+            ]))
         }
-        line.append(NSAttributedString(string: isUser ? "나" : source.title, attributes: [
+        line.append(NSAttributedString(string: isUser ? "나" : isError ? "오류" : assistantName, attributes: [
             .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold),
-            .foregroundColor: isUser ? NSColor.controlAccentColor : NSColor.secondaryLabelColor,
+            .foregroundColor: isUser ? NSColor.controlAccentColor : isError ? NSColor.systemRed : NSColor.secondaryLabelColor,
         ]))
         if let timestamp = message.timestamp {
             line.append(NSAttributedString(string: "  " + timestamp.formatted(timeFormat), attributes: [
@@ -181,7 +243,7 @@ private struct Builder {
     private mutating func append(_ block: MarkdownBlocks.Block) {
         switch block {
         case .text(let text):
-            paragraph(inline(text, font: body), style: style())
+            paragraph(inline(text, font: body, color: isError ? .systemRed : .labelColor), style: style())
 
         case .heading(let level, let text):
             let font: NSFont
@@ -648,8 +710,10 @@ private final class TranscriptFragment: NSTextLayoutFragment {
             let bubbleColor = isUser
                 ? NSColor.controlAccentColor.withAlphaComponent(0.12)
                 : NSColor.controlBackgroundColor
-            context.setFillColor(bubbleColor.cgColor)
-            fill(bubbleRect, radius: 10, top: bubble.contains(.first), bottom: bubble.contains(.last), in: context)
+            if !bubble.contains(.bare) {
+                context.setFillColor(bubbleColor.cgColor)
+                fill(bubbleRect, radius: 10, top: bubble.contains(.first), bottom: bubble.contains(.last), in: context)
+            }
 
             if let panel {
                 // 묶음 바깥 여백(첫 줄 위, 마지막 줄 아래 4pt)은 말풍선 색으로 남긴다.

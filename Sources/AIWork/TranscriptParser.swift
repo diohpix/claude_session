@@ -51,10 +51,10 @@ enum TranscriptParser {
 
     // MARK: - 전체 대화
 
-    static func messages(url: URL) -> [ChatMessage] {
+    static func messages(url: URL) -> [TranscriptMessage] {
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return [] }
         let iso = makeISOFormatter()
-        var out: [ChatMessage] = []
+        var out: [TranscriptMessage] = []
 
         forEachLine(in: data) { line in
             let isUser = contains(line, mUser)
@@ -64,7 +64,7 @@ enum TranscriptParser {
             switch obj["type"] as? String {
             case "user":
                 guard isRealUserTurn(obj), let text = userText(obj), !isNoise(text) else { return }
-                out.append(ChatMessage(id: out.count, role: .user, text: text, tools: [], timestamp: ts))
+                out.append(TranscriptMessage(id: out.count, role: .user, text: text, tools: [], timestamp: ts))
             case "assistant":
                 guard obj["isSidechain"] as? Bool != true,
                       let msg = obj["message"] as? [String: Any],
@@ -91,7 +91,7 @@ enum TranscriptParser {
                     merged.tools += tools
                     out[out.count - 1] = merged
                 } else {
-                    out.append(ChatMessage(id: out.count, role: .assistant, text: text, tools: tools, timestamp: ts))
+                    out.append(TranscriptMessage(id: out.count, role: .assistant, text: text, tools: tools, timestamp: ts))
                 }
             default:
                 return

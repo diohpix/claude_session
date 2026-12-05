@@ -1,3 +1,5 @@
+import AppKit
+import Combine
 import SwiftUI
 
 @main
@@ -5,6 +7,16 @@ enum Main {
     static func main() {
         if CommandLine.arguments.contains("--dump") {
             dump()
+            return
+        }
+        if CommandLine.arguments.contains("--completion-check") {
+            // 완료 신호 포트를 열 수 있는지 확인한다 (점검용).
+            MainActor.assumeIsolated {
+                let server = CompletionServer()
+                server.start()
+                RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+                print("포트 \(CompletionServer.port): " + (server.listeningPort != nil ? "열림" : "닫힘 \(server.error ?? "")"))
+            }
             return
         }
         if CommandLine.arguments.contains("--notify-check") {
@@ -49,16 +61,26 @@ enum Main {
 }
 
 struct AIWorkApp: App {
-    @State private var store = SessionStore()
-    @State private var projects = ProjectStore()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    private let services = AppServices.shared
+    /// 이 Mac의 모든 Claude·Codex 세션 (관찰)
+    private var store: SessionStore { services.store }
+    @ObservedObject private var projects = AppServices.shared.projects
+    @ObservedObject private var hub = AppServices.shared.hub
+    @ObservedObject private var monitor = AppServices.shared.monitor
+    @ObservedObject private var completion = AppServices.shared.completion
+    @ObservedObject private var usage = AppServices.shared.usage
 
     var body: some Scene {
         WindowGroup("AI Work") {
             ContentView()
                 .environment(store)
-                .environment(projects)
-                .frame(minWidth: 900, minHeight: 480)
-                .task { store.start() }
+                .environmentObject(projects)
+                .environmentObject(hub)
+                .environmentObject(monitor)
+                .environmentObject(completion)
+                .environmentObject(usage)
+                .frame(minWidth: 1000, minHeight: 600)
         }
         .defaultSize(width: 1280, height: 780)
         .commands {
@@ -74,7 +96,15 @@ struct AIWorkApp: App {
         .windowResizability(.contentMinSize)
 
         Settings {
-            SettingsView()
+            TabView {
+                SettingsView()
+                    .tabItem { Label("일반", systemImage: "gearshape") }
+                WorkSettingsView()
+                    .environmentObject(hub)
+                    .environmentObject(projects)
+                    .environmentObject(completion)
+                    .tabItem { Label("작업", systemImage: "hammer") }
+            }
         }
     }
 }
@@ -126,5 +156,75 @@ struct SettingsView: View {
         }
         .padding(20)
         .frame(width: 420)
+    }
+}
+
+/// 창과 상관없이 앱이 켜져 있는 동안 도는 것들 (세션 감시, 완료 신호 서버, MCP, 사용량).
+@MainActor
+final class AppServices {
+    static let shared = AppServices()
+
+    let store = SessionStore()
+    /// 프로젝트·문서·계획·작업 세션 (MyDog 에서 옮겨 옴)
+    let projects = ProjectStore()
+    let hub = MCPHub()
+    /// 작업 세션의 자동 종료·터미널 숨기기·입력 필요 감지
+    let monitor = ClaudeSessionMonitor()
+    let completion = CompletionServer()
+    let usage = UsageMonitors()
+    private var started = false
+    private var subscription: AnyCancellable?
+
+    func start() {
+        guard !started else { return }
+        started = true
+        store.start()
+        usage.start()
+        subscription = projects.$projects.sink { [monitor] list in
+            let sessions = list.flatMap { $0.workSessions ?? [] }
+            monitor.managed = Set(sessions.map(\.id))
+            monitor.completed = Set(sessions.filter { $0.completedAt != nil }.map(\.id))
+            ManagedSessions.ids = Set(sessions.map(\.id))
+        }
+        startCompletionServer()
+        Task {
+            await hub.reload()
+            await hub.connectAll()
+        }
+    }
+
+    /// 작업 세션의 완료 신호를 받으면: 기록 → 알림 → (설정에 따라) 대기 상태가 될 때 종료
+    private func startCompletionServer() {
+        let store = self.projects, monitor = self.monitor, hub = self.hub
+        completion.onDone = { sessionID, summary in
+            guard store.markWorkSessionCompleted(sessionID, summary: summary) else { return false }
+            let session = store.workSession(sessionID)
+            let autoClose = CompletionServer.autoClose
+            Notifier.post(title: "작업 완료 — \(session?.title ?? "작업 세션")",
+                          body: (summary.isEmpty ? "claude 가 작업을 마쳤습니다." : summary)
+                              + (ProjectStore.reviewLoopEnabled && session?.baseRef != nil ? "\n코드 리뷰를 시작합니다."
+                                 : autoClose ? "\n세션을 종료합니다." : ""))
+            // 리뷰 루프가 켜져 있으면 리뷰·재작업(--resume)을 위해 항상 종료한다
+            let review = ProjectStore.reviewLoopEnabled && session?.baseRef != nil
+            if autoClose || review { monitor.closeWhenIdle(sessionID) }
+            return true
+        }
+        monitor.onClosedAfterDone = { sessionID in store.reviewAfterDone(sessionID, hub: hub) }
+        monitor.onNeedsInput = { sessionID, reason in
+            let title = store.workSession(sessionID)?.title ?? "작업 세션"
+            let why = reason.map { " (\($0))" } ?? ""
+            Notifier.post(title: "입력이 필요합니다 — \(title)",
+                          body: "claude 가 질문이나 확인을 기다립니다\(why). 터미널을 띄웠습니다.")
+        }
+        completion.start()
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // `swift run` 으로 실행해도 일반 앱처럼 Dock/메뉴 막대에 나타나게 한다.
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        AppServices.shared.start()
     }
 }
