@@ -85,8 +85,9 @@ struct AIWorkApp: App {
     @ObservedObject private var usage = AppServices.shared.usage
 
     var body: some Scene {
-        WindowGroup("AI Work") {
+        WindowGroup("AI Work", id: MainWindow.id) {
             ContentView()
+                .background(MainWindow.Capture())
                 .environment(store)
                 .environmentObject(projects)
                 .environmentObject(monitor)
@@ -205,11 +206,45 @@ final class AppServices {
     }
 }
 
+/// 주 창을 닫은 뒤에도 다시 열 수 있게 `openWindow` 를 붙잡아 둔다.
+@MainActor
+enum MainWindow {
+    static let id = "main"
+    fileprivate static var open: OpenWindowAction?
+
+    struct Capture: View {
+        @Environment(\.openWindow) private var openWindow
+        var body: some View {
+            Color.clear.onAppear { MainWindow.open = openWindow }
+        }
+    }
+
+    /// 보이는 주 창이 있으면 앞으로 가져오고, 없으면 새로 연다.
+    static func show() {
+        let windows = NSApp.windows.filter { $0.canBecomeMain && !($0 is NSPanel) }
+        if let w = windows.first(where: { $0.isVisible || $0.isMiniaturized }) {
+            if w.isMiniaturized { w.deminiaturize(nil) }
+            w.makeKeyAndOrderFront(nil)
+        } else {
+            open?(id: id)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // `swift run` 으로 실행해도 일반 앱처럼 Dock/메뉴 막대에 나타나게 한다.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         AppServices.shared.start()
+    }
+
+    /// 창을 모두 닫은 뒤 Dock 아이콘을 누르면 주 창을 다시 연다.
+    /// (알림 창(NSPanel) 때문에 hasVisibleWindows 가 참이어도 주 창이 없으면 연다.)
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        MainWindow.show()
+        return false
     }
 }
