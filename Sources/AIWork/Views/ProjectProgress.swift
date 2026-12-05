@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 프로젝트 하나의 진행상황: 문서 → 계획 → 작업 → 리뷰 → 결과 단계별 상태와, 지금 가장 눈여겨볼 한 줄.
+/// 프로젝트 하나의 진행상황: 문서 → 계획 → 작업 → 리뷰 → 결과 단계별 상태로, 지금 가장 눈여겨볼 한 줄을 고른다.
 struct ProjectProgress {
     enum StepState {
         /// 아직 안 함
@@ -25,6 +25,8 @@ struct ProjectProgress {
     let statusState: StepState
     /// 무언가 돌고 있음 (스피너)
     let isBusy: Bool
+    /// 작업 중일 때 AI 의 마지막 응답 한 줄 (말풍선 둘째 줄)
+    let lastLine: String?
 
     @MainActor
     init(project: Project, store: ProjectStore, monitor: ClaudeSessionMonitor) {
@@ -115,6 +117,12 @@ struct ProjectProgress {
             status = nil; statusState = .pending
         }
         isBusy = statusState == .active
+        if let session, live != nil || reviewing,
+           let text = monitor.activity[session.id]?.lastText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            lastLine = text.split(separator: "\n").last.map(String.init)
+        } else {
+            lastLine = nil
+        }
     }
 
     static func color(_ state: StepState) -> Color {
@@ -128,7 +136,7 @@ struct ProjectProgress {
     }
 }
 
-/// 사이드바의 프로젝트 한 줄: 이름 · 단계 막대 · 지금 상태
+/// 사이드바의 프로젝트 한 줄: 이름, 그 아래 지금 상태를 말풍선으로
 struct ProjectProgressRow: View {
     @EnvironmentObject private var store: ProjectStore
     @EnvironmentObject private var monitor: ClaudeSessionMonitor
@@ -138,45 +146,79 @@ struct ProjectProgressRow: View {
 
     var body: some View {
         let progress = ProjectProgress(project: project, store: store, monitor: monitor)
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Image(systemName: "square.stack.3d.up").foregroundStyle(.secondary)
                 Text(project.name).font(.body.weight(.medium)).lineLimit(1)
                 Spacer(minLength: 4)
-                if progress.isBusy { ProgressView().controlSize(.mini) }
                 if sessionCount > 0 {
                     Text("\(sessionCount)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
                         .help("이 프로젝트 작업 디렉터리에서 연 세션 \(sessionCount)개")
                 }
             }
-            HStack(spacing: 3) {
-                ForEach(progress.steps) { step in
-                    Capsule()
-                        .fill(ProjectProgress.color(step.state))
-                        .frame(height: 4)
-                        .help("\(step.id): \(Self.label(step.state))")
-                }
-            }
-            .padding(.leading, 22)
             if let status = progress.status {
-                Text(status)
-                    .font(.caption2)
-                    .foregroundStyle(progress.statusState == .pending ? Color.secondary : ProjectProgress.color(progress.statusState))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.leading, 22)
+                StatusBubble(status: status, detail: progress.lastLine,
+                             state: progress.statusState, busy: progress.isBusy)
+                    .padding(.leading, 16)
             }
         }
         .padding(.vertical, 3)
     }
+}
 
-    private static func label(_ state: ProjectProgress.StepState) -> String {
-        switch state {
-        case .pending: return "아직"
-        case .active: return "진행 중"
-        case .done: return "끝남"
-        case .attention: return "확인 필요"
-        case .waiting: return "결정 대기"
+/// 왼쪽 위에 꼬리가 달린 작은 말풍선
+struct StatusBubble: View {
+    let status: String
+    var detail: String?
+    let state: ProjectProgress.StepState
+    var busy = false
+
+    private var tint: Color {
+        state == .pending ? .secondary : ProjectProgress.color(state)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                if busy {
+                    ProgressView().controlSize(.mini).scaleEffect(0.7).frame(width: 10, height: 10)
+                } else {
+                    Circle().fill(tint).frame(width: 6, height: 6)
+                }
+                Text(status)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(state == .pending ? Color.secondary : Color.primary)
+                    .lineLimit(1)
+            }
+            if let detail {
+                Text(detail)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
         }
+        .padding(.horizontal, 8)
+        .padding(.top, 5)
+        .padding(.bottom, 5)
+        .background(BubbleShape().fill(tint.opacity(state == .pending ? 0.12 : 0.16)))
+        .padding(.top, 4)  // 꼬리 자리
+        .help(detail.map { "\(status)\n\($0)" } ?? status)
+    }
+}
+
+/// 둥근 사각형 + 왼쪽 위로 솟은 꼬리 (꼬리 높이 4pt 는 사각형 위로 나간다)
+struct BubbleShape: Shape {
+    var radius: CGFloat = 8
+    var tailX: CGFloat = 10
+    var tailWidth: CGFloat = 8
+    var tailHeight: CGFloat = 4
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path(roundedRect: rect, cornerRadius: radius)
+        p.move(to: CGPoint(x: rect.minX + tailX, y: rect.minY + 0.5))
+        p.addLine(to: CGPoint(x: rect.minX + tailX + tailWidth / 2 - 2, y: rect.minY - tailHeight))
+        p.addLine(to: CGPoint(x: rect.minX + tailX + tailWidth, y: rect.minY + 0.5))
+        p.closeSubpath()
+        return p
     }
 }
