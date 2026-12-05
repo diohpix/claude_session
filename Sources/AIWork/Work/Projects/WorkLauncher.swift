@@ -207,6 +207,14 @@ enum WorkLauncher {
             .appendingPathComponent(f.string(from: Date()), isDirectory: true)
     }
 
+    /// 폴더에서 claude 를 열어 Claude Code 의 "이 폴더를 신뢰할까요?" 확인을 받게 한다. (신뢰해야 MCP 서버를 띄운다)
+    static func trust(directory: URL) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let script = FileManager.default.temporaryDirectory.appendingPathComponent("AI Work 폴더 신뢰.command")
+        try launch(args: [], workDirectory: directory, script: script,
+                   banner: "신뢰 확인에서 Yes 를 고른 뒤 /exit 로 닫으세요. 이 폴더 아래 모든 프로젝트에 적용됩니다.")
+    }
+
     /// 작업 디렉터리에서 터미널만 연다.
     static func openTerminal(at directory: URL) {
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: terminal.rawValue) else { return }

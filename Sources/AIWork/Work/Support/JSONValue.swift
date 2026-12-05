@@ -35,18 +35,3 @@ enum Secrets {
         return v
     }
 }
-
-/// Claude Code 에 사용자 범위(`claude mcp add --scope user`)로 등록된 MCP 서버.
-/// 앱은 MCP 를 직접 연결하지 않고, 필요할 때 `claude -p` 가 이 서버들을 쓰게 허용만 한다.
-enum ClaudeMCPServers {
-    static var configURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude.json")
-    }
-
-    static func userScoped() -> [String] {
-        guard let data = try? Data(contentsOf: configURL),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let servers = obj["mcpServers"] as? [String: Any] else { return [] }
-        return servers.keys.sorted()
-    }
-}

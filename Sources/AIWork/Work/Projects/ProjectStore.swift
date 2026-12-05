@@ -23,7 +23,7 @@ final class ProjectStore: ObservableObject {
             .appendingPathComponent("AI Work").path
     }
 
-    private var rootURL: URL { URL(fileURLWithPath: (rootPath as NSString).expandingTildeInPath, isDirectory: true) }
+    var rootURL: URL { URL(fileURLWithPath: (rootPath as NSString).expandingTildeInPath, isDirectory: true) }
 
     init() { reload() }
 
@@ -1037,10 +1037,19 @@ final class ProjectStore: ObservableObject {
         }
 
         progress[docID] = "MCP 로 문서를 가져오는 중…"
-        if ClaudeMCPServers.userScoped().isEmpty {
+        let cwd = folderURL(of: doc, in: project)
+        if ClaudeMCPServers.allowedServerNames().isEmpty { await ClaudeMCPServers.refreshConnectors() }
+        if ClaudeMCPServers.allowedServerNames().isEmpty {
             fail(projectID, docID, """
-                Dooray 위키/업무 URL 이 아니고, Claude Code 에 등록된 MCP 서버도 없어 문서를 가져올 수 없습니다.
-                터미널에서 `claude mcp add --scope user <이름> …` 으로 서버를 등록하세요.
+                Dooray 위키/업무 URL 이 아니고, Claude Code 에 쓸 수 있는 MCP 서버도 없어 문서를 가져올 수 없습니다.
+                claude.ai 에서 커넥터를 연결하거나, 터미널에서 `claude mcp add --scope user <이름> …` 으로 서버를 등록하세요.
+                """)
+            return false
+        }
+        if !ClaudeMCPServers.isTrusted(cwd) {
+            fail(projectID, docID, """
+                Claude Code 가 프로젝트 폴더를 신뢰하지 않아 MCP 서버를 띄우지 않습니다.
+                설정(⌘,) › 연결 에서 "신뢰하기" 를 누르고, 터미널의 신뢰 확인에서 Yes 를 고르세요.
                 """)
             return false
         }
@@ -1054,7 +1063,7 @@ final class ProjectStore: ObservableObject {
         - 본문을 요약하거나 다시 쓰지 마세요. 조회만 하면 됩니다.
         - 조회가 끝나면 다른 설명 없이 첫 줄에 문서 제목만 쓰세요. 조회에 실패했다면 첫 줄에 "실패:" 와 이유를 쓰세요.
         """
-        let outcome = await ClaudeRunner.run(prompt: prompt, conversation: nil, cwd: folderURL(of: doc, in: project),
+        let outcome = await ClaudeRunner.run(prompt: prompt, conversation: nil, cwd: cwd,
                                              persist: false, useMCP: true) { [weak self] in
             self?.progress[docID] = $0
         }

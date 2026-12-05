@@ -30,7 +30,7 @@ enum ClaudeRunner {
     /// - conversation: 이어서 질문할 대화 (nil 이면 새 대화)
     /// - cwd: CLI 세션이 저장되는 기준 디렉터리 (같은 대화는 항상 같은 cwd)
     /// - persist: 이어서 질문할 수 있게 세션을 남길지
-    /// - useMCP: Claude Code 에 사용자 범위로 등록된 MCP 서버의 도구를 쓰게 할지
+    /// - useMCP: Claude Code 에 등록된 MCP 서버(사용자 범위 · claude.ai 커넥터)의 도구를 쓰게 할지
     /// - readableDirectories: 읽기 전용 도구(Read/Grep/Glob)로 읽게 할 폴더
     static func run(
         prompt: String,
@@ -60,7 +60,7 @@ enum ClaudeRunner {
                       resumeSessionID: resume,
                       cwd: cwd,
                       persistSession: persist,
-                      mcpServerNames: useMCP ? ClaudeMCPServers.userScoped() : [],
+                      mcpServerNames: useMCP ? ClaudeMCPServers.allowedServerNames() : [],
                       readableDirectories: readableDirectories,
                       model: model),
                 onProgress: onProgress)

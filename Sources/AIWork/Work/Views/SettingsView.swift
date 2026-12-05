@@ -225,7 +225,12 @@ private struct AISettingsTab: View {
 
 private struct ConnectionSettingsTab: View {
     @AppStorage(DoorayClient.baseURLKey) private var doorayBase = DoorayClient.defaultBaseURL
+    @EnvironmentObject private var projects: ProjectStore
     @State private var servers: [String] = []
+    @State private var connectors: [String] = []
+    @State private var trusted = false
+    @State private var trustError: String?
+    @State private var refreshing = false
 
     var body: some View {
         SettingsPage {
@@ -239,26 +244,65 @@ private struct ConnectionSettingsTab: View {
             }
 
             Section {
-                if servers.isEmpty {
-                    Text("등록된 서버 없음").foregroundStyle(.secondary)
-                } else {
-                    ForEach(servers, id: \.self) { name in
-                        Label(name, systemImage: "puzzlepiece.extension")
+                LabeledContent("프로젝트 폴더 신뢰") {
+                    HStack(spacing: 8) {
+                        Image(systemName: "circle.fill").font(.system(size: 7))
+                            .foregroundStyle(trusted ? .green : .orange)
+                        Text(trusted ? "신뢰함" : "신뢰 안 함").foregroundStyle(.secondary)
+                        if !trusted {
+                            Button("신뢰하기…") {
+                                do { try WorkLauncher.trust(directory: projects.rootURL) }
+                                catch { trustError = error.localizedDescription }
+                            }
+                        }
+                    }
+                }
+                if let trustError {
+                    Text(trustError).font(.caption).foregroundStyle(.red)
+                }
+                LabeledContent("사용자 범위 서버") {
+                    Text(servers.isEmpty ? "없음" : servers.joined(separator: ", "))
+                        .foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                }
+                LabeledContent("claude.ai 커넥터") {
+                    HStack(spacing: 6) {
+                        if refreshing { ProgressView().controlSize(.mini) }
+                        Text(connectors.isEmpty ? (refreshing ? "확인 중" : "없음")
+                             : connectors.map { $0.replacingOccurrences(of: "claude.ai ", with: "") }.joined(separator: ", "))
+                            .foregroundStyle(.secondary).multilineTextAlignment(.trailing)
                     }
                 }
             } header: {
                 HStack {
                     Text("MCP 서버 (Claude Code)")
                     Spacer()
-                    Button("새로 고침", systemImage: "arrow.clockwise") { servers = ClaudeMCPServers.userScoped() }
+                    Button("새로 고침", systemImage: "arrow.clockwise") { refresh(connectors: true) }
                         .labelStyle(.iconOnly)
                         .buttonStyle(.borderless)
+                        .disabled(refreshing)
                 }
             } footer: {
-                Footnote("Dooray 가 아닌 문서를 가져오거나 문서에 이어서 질문할 때, Claude Code 에 사용자 범위로 등록된 MCP 서버를 씁니다. 등록: 터미널에서 claude mcp add --scope user <이름> …")
+                Footnote("Dooray 가 아닌 문서를 가져오거나 문서에 이어서 질문할 때 Claude Code 에 등록된 MCP 서버를 씁니다: 사용자 범위 서버(claude mcp add --scope user <이름> …)와 연결된 claude.ai 커넥터. Claude Code 는 신뢰한 폴더에서만 MCP 서버를 띄우므로 프로젝트 폴더를 한 번 신뢰해 두어야 합니다.")
             }
         }
-        .onAppear { servers = ClaudeMCPServers.userScoped() }
+        .onAppear { refresh(connectors: false) }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refresh(connectors: false)
+        }
+    }
+
+    private func refresh(connectors check: Bool) {
+        servers = ClaudeMCPServers.userScoped()
+        connectors = ClaudeMCPServers.connectors
+        trusted = ClaudeMCPServers.isTrusted(projects.rootURL)
+        if trusted { trustError = nil }
+        guard check || connectors.isEmpty else { return }
+        refreshing = true
+        Task {
+            await ClaudeMCPServers.refreshConnectors()
+            connectors = ClaudeMCPServers.connectors
+            refreshing = false
+        }
     }
 }
 

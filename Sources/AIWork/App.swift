@@ -19,6 +19,20 @@ enum Main {
             }
             return
         }
+        if CommandLine.arguments.contains("--mcp-check") {
+            // claude -p 에 허용할 MCP 서버와 프로젝트 폴더 신뢰 여부 (점검용)
+            MainActor.assumeIsolated {
+                var done = false
+                Task { await ClaudeMCPServers.refreshConnectors(); done = true }
+                while !done { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+                let root = URL(fileURLWithPath: (ProjectStore.defaultRoot as NSString).expandingTildeInPath)
+                print("사용자 범위: \(ClaudeMCPServers.userScoped())")
+                print("커넥터: \(ClaudeMCPServers.connectors)")
+                print("허용 이름: \(ClaudeMCPServers.allowedServerNames())")
+                print("신뢰(\(root.path)): \(ClaudeMCPServers.isTrusted(root))")
+            }
+            return
+        }
         if CommandLine.arguments.contains("--notify-check") {
             Notifier.shared.check()
             return
@@ -160,6 +174,8 @@ final class AppServices {
             ManagedSessions.ids = Set(sessions.map(\.id))
         }
         startCompletionServer()
+        // 연결된 claude.ai 커넥터 이름을 미리 확인해 둔다 (claude mcp list, 수 초)
+        Task { await ClaudeMCPServers.refreshConnectors() }
     }
 
     /// 작업 세션의 완료 신호를 받으면: 기록 → 알림 → (설정에 따라) 대기 상태가 될 때 종료
