@@ -26,7 +26,8 @@ struct SidebarView: View {
             }
             Section {
                 ForEach(projects.projects) { project in
-                    ProjectRow(project: project, running: project.documents.contains { projects.isRunning($0.id) })
+                    ProjectProgressRow(project: project,
+                                       sessionCount: store.sessions.count { projects.project(forPath: $0.cwd)?.id == project.id })
                         .tag(SidebarItem.project(project.id))
                         .help(([abbreviatePath(project.directory.path)] + (project.workDirectoryPaths ?? []).map(abbreviateHome))
                             .joined(separator: "\n"))

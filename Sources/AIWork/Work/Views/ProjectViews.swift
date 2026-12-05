@@ -1,25 +1,5 @@
 import SwiftUI
 
-struct ProjectRow: View {
-    let project: Project
-    let running: Bool
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "folder").foregroundStyle(.secondary).padding(.top, 2)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(project.name).font(.body.weight(.medium)).lineLimit(1)
-                Text(abbreviatePath(project.directory.path))
-                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-            }
-            Spacer()
-            if running { ProgressView().controlSize(.mini) }
-            Text("\(project.documents.count)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
-        }
-        .padding(.vertical, 2)
-    }
-}
-
 struct UsageBar: View {
     let limit: UsageMonitor.Limit
 
