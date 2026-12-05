@@ -96,15 +96,10 @@ struct AIWorkApp: App {
         .windowResizability(.contentMinSize)
 
         Settings {
-            TabView {
-                SettingsView()
-                    .tabItem { Label("일반", systemImage: "gearshape") }
-                WorkSettingsView()
-                    .environmentObject(hub)
-                    .environmentObject(projects)
-                    .environmentObject(completion)
-                    .tabItem { Label("작업", systemImage: "hammer") }
-            }
+            AppSettingsView()
+                .environmentObject(hub)
+                .environmentObject(projects)
+                .environmentObject(completion)
         }
     }
 }
@@ -138,24 +133,6 @@ struct LicensesView: View {
                 .padding(20)
         }
         .frame(minWidth: 480, minHeight: 320)
-    }
-}
-
-struct SettingsView: View {
-    @AppStorage("terminal") private var terminal = TerminalApp.defaultApp.rawValue
-    @AppStorage(Notifier.enabledKey) private var notifyOnIdle = true
-
-    var body: some View {
-        Form {
-            Toggle("Claude·Codex 세션이 작업을 마치고 대기로 바뀌면 알림", isOn: $notifyOnIdle)
-            Picker("이어 열 때 사용할 터미널", selection: $terminal) {
-                ForEach(TerminalApp.allCases) { app in
-                    Text(app.title).tag(app.rawValue)
-                }
-            }
-        }
-        .padding(20)
-        .frame(width: 420)
     }
 }
 
