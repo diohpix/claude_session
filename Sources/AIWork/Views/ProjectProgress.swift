@@ -141,8 +141,6 @@ struct ProjectProgressRow: View {
     @EnvironmentObject private var store: ProjectStore
     @EnvironmentObject private var monitor: ClaudeSessionMonitor
     let project: Project
-    /// 이 프로젝트 작업 디렉터리에서 연 세션 수
-    let sessionCount: Int
 
     var body: some View {
         let progress = ProjectProgress(project: project, store: store, monitor: monitor)
@@ -159,7 +157,6 @@ struct ProjectProgressRow: View {
             }
         }
         .padding(.vertical, 2)
-        .help(sessionCount > 0 ? "이 프로젝트 작업 디렉터리에서 연 세션 \(sessionCount)개" : project.name)
     }
 }
 
