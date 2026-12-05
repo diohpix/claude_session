@@ -105,7 +105,8 @@ struct SessionPipelineSteps: View {
                 }
             }
 
-            let outcome = session.outcome(reviewing: store.isReviewing(session.id))
+            let outcome = session.outcome(reviewing: store.isReviewing(session.id),
+                                          awaitingReply: monitor.awaitingReply.contains(session.id))
             PipelineStep(icon: "flag.checkered", title: "결과", count: nil, isLast: true) {
                 Label(outcome.label, systemImage: outcome.icon)
                     .font(.caption.bold())

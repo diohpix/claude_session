@@ -126,6 +126,8 @@ struct WorkSession: Codable, Identifiable, Hashable {
         case working
         /// 리뷰 중이거나 지적을 반영하는 중
         case reviewing
+        /// 완료 신호 없이 멈춰 터미널에서 사용자의 답을 기다림 (질문, 권한 확인)
+        case awaitingReply
         /// 리뷰가 실패했거나 최대 회차 뒤에도 지적이 남음
         case needsAttention
         /// 끝남, 커밋 전
@@ -137,6 +139,7 @@ struct WorkSession: Codable, Identifiable, Hashable {
             switch self {
             case .working: return "작업 중"
             case .reviewing: return "리뷰 중"
+            case .awaitingReply: return "답을 기다림"
             case .needsAttention: return "확인 필요"
             case .readyToCommit: return "커밋 대기"
             case .committed: return "커밋됨"
@@ -148,6 +151,7 @@ struct WorkSession: Codable, Identifiable, Hashable {
             switch self {
             case .working: return "hammer"
             case .reviewing: return "magnifyingglass"
+            case .awaitingReply: return "bubble.left.and.exclamationmark.bubble.right"
             case .needsAttention: return "exclamationmark.triangle.fill"
             case .readyToCommit: return "tray.and.arrow.up"
             case .committed: return "checkmark.circle.fill"
@@ -156,11 +160,13 @@ struct WorkSession: Codable, Identifiable, Hashable {
         }
     }
 
-    /// `reviewing`: 리뷰 루프가 지금 이 세션을 리뷰하고 있는지 (ProjectStore.isReviewing)
-    func outcome(reviewing: Bool) -> Outcome {
+    /// - reviewing: 리뷰 루프가 지금 이 세션을 리뷰하고 있는지 (ProjectStore.isReviewing)
+    /// - awaitingReply: 터미널에서 사용자의 답을 기다리는지 (ClaudeSessionMonitor.awaitingReply)
+    func outcome(reviewing: Bool, awaitingReply: Bool = false) -> Outcome {
         if pushedAt != nil { return .pushed }
         if commitRef != nil { return .committed }
         if reviewing { return .reviewing }
+        if awaitingReply { return .awaitingReply }
         if let last = lastReview {
             switch last.verdict {
             case .running: return .reviewing

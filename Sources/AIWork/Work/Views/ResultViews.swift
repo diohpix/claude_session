@@ -5,6 +5,7 @@ import SwiftUI
 
 /// 작업 세션 카드의 마지막 단계 한 줄: 지금 상태와 다음에 할 일.
 struct ResultStepRow: View {
+    @EnvironmentObject private var monitor: ClaudeSessionMonitor
     let session: WorkSession
     let outcome: WorkSession.Outcome
     let changeCount: Int
@@ -20,6 +21,9 @@ struct ResultStepRow: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
             Spacer(minLength: 4)
+            if outcome == .awaitingReply {
+                AwaitingReplyActions(session: session, compact: true)
+            }
             Image(systemName: "chevron.right")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
@@ -46,7 +50,9 @@ struct ResultDetailView: View {
     @State private var showCommit = false
     @State private var resultText: String?
 
-    private var outcome: WorkSession.Outcome { session.outcome(reviewing: store.isReviewing(session.id)) }
+    private var outcome: WorkSession.Outcome {
+        session.outcome(reviewing: store.isReviewing(session.id), awaitingReply: monitor.awaitingReply.contains(session.id))
+    }
     /// 실행 중이거나 리뷰 중이면 커밋하지 않는다
     private var busy: Bool { monitor.live[session.id] != nil || store.isReviewing(session.id) }
     private var dir: URL { URL(fileURLWithPath: session.workDirectory, isDirectory: true) }
@@ -55,6 +61,22 @@ struct ResultDetailView: View {
         VStack(spacing: 0) {
             header
             Divider()
+            if outcome == .awaitingReply {
+                HStack(spacing: 10) {
+                    Image(systemName: WorkSession.Outcome.awaitingReply.icon).foregroundStyle(.red)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("터미널에서 답을 기다립니다").font(.callout.weight(.semibold))
+                        Text(monitor.live[session.id]?.waitingFor.map { "이유: \($0)" }
+                             ?? (monitor.activity[session.id]?.lastText ?? "claude 가 질문하거나 확인을 받으려고 턴을 끝냈습니다."))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                    }
+                    Spacer()
+                    AwaitingReplyActions(session: session, compact: false)
+                }
+                .padding(.horizontal, 18).padding(.vertical, 10)
+                .background(Color.red.opacity(0.08))
+                Divider()
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     summarySection
@@ -207,6 +229,7 @@ struct ResultDetailView: View {
     static func color(_ outcome: WorkSession.Outcome) -> Color {
         switch outcome {
         case .working, .reviewing: return .secondary
+        case .awaitingReply: return .red
         case .needsAttention: return .orange
         case .readyToCommit: return .blue
         case .committed, .pushed: return .green
@@ -218,6 +241,7 @@ struct ResultDetailView: View {
         switch outcome {
         case .working: return "작업이 끝나면(완료 신호) 결과가 여기에 정리됩니다."
         case .reviewing: return "리뷰가 끝나면 결과가 정리됩니다."
+        case .awaitingReply: return "claude 가 완료 신호 없이 멈춰 터미널에서 답을 기다립니다. 답하거나 세션을 종료하세요."
         case .needsAttention: return "리뷰 내용을 확인하고 직접 고치거나 커밋 여부를 정하세요."
         case .readyToCommit:
             if !hasGit { return "작업이 끝났습니다. git 저장소가 아니라 커밋할 수 없습니다." }
@@ -226,4 +250,59 @@ struct ResultDetailView: View {
         case .pushed: return "푸시까지 끝났습니다."
         }
     }
+}
+
+/// 답을 기다리는 작업 세션: 터미널로 이동해 답하거나, 세션을 끝낸다.
+struct AwaitingReplyActions: View {
+    @EnvironmentObject private var monitor: ClaudeSessionMonitor
+    let session: WorkSession
+    var compact: Bool
+
+    @State private var error: String?
+
+    var body: some View {
+        HStack(spacing: compact ? 8 : 6) {
+            Button("터미널로 이동", systemImage: "terminal") { focus() }
+                .help("claude 가 떠 있는 터미널을 앞으로 가져옵니다 (숨긴 터미널이면 새 창으로)")
+            Button("세션 종료", systemImage: "stop.fill", role: .destructive) { monitor.terminate(session.id) }
+                .help("claude 세션을 끝내고 터미널을 닫습니다. 대화 기록은 남아 이어서 열 수 있습니다.")
+        }
+        .labelStyle(compact ? AnyLabelStyle(.iconOnly) : AnyLabelStyle(.titleAndIcon))
+        .buttonStyle(compact ? AnyButtonStyle(.borderless) : AnyButtonStyle(.bordered))
+        .font(compact ? .caption : .callout)
+        .disabled(monitor.live[session.id] == nil)
+        .alert("터미널로 이동하지 못했습니다", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text(error ?? "")
+        }
+    }
+
+    private func focus() {
+        guard let live = monitor.live[session.id] else { return }
+        if monitor.hidden.contains(session.id) {
+            monitor.show(session.id)
+            return
+        }
+        do {
+            try ClaudeSessionMonitor.focusTerminal(pid: live.pid)
+            monitor.markShown(session.id)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+/// 조건에 따라 레이블 스타일을 바꾸기 위한 감싸개
+struct AnyLabelStyle: LabelStyle {
+    private let make: (Configuration) -> AnyView
+    init<S: LabelStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
+    func makeBody(configuration: Configuration) -> some View { make(configuration) }
+}
+
+/// 조건에 따라 버튼 스타일을 바꾸기 위한 감싸개
+struct AnyButtonStyle: PrimitiveButtonStyle {
+    private let make: (Configuration) -> AnyView
+    init<S: PrimitiveButtonStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
+    func makeBody(configuration: Configuration) -> some View { make(configuration) }
 }

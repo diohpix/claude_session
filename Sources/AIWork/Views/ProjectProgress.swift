@@ -50,11 +50,12 @@ struct ProjectProgress {
         let session = (project.workSessions ?? []).max { $0.startedAt < $1.startedAt }
         let live = session.flatMap { monitor.live[$0.id] }
         let reviewing = session.map { store.isReviewing($0.id) } ?? false
-        let outcome = session?.outcome(reviewing: reviewing)
+        let outcome = session?.outcome(reviewing: reviewing,
+                                       awaitingReply: session.map { monitor.awaitingReply.contains($0.id) } ?? false)
 
         let workState: StepState
         if let session {
-            if live?.status == "waiting" { workState = .attention }
+            if live?.status == "waiting" || monitor.awaitingReply.contains(session.id) { workState = .attention }
             else if live != nil, session.completedAt == nil { workState = .active }
             else if session.completedAt != nil || session.lastReview != nil { workState = .done }
             else { workState = .attention }  // 완료 신호 없이 끝남
@@ -72,7 +73,7 @@ struct ProjectProgress {
 
         let resultState: StepState = switch outcome {
         case nil, .working, .reviewing: .pending
-        case .needsAttention: .attention
+        case .needsAttention, .awaitingReply: .attention
         case .readyToCommit: .waiting
         case .committed, .pushed: .done
         }
@@ -89,6 +90,8 @@ struct ProjectProgress {
         let title = session.map { " · \($0.title)" } ?? ""
         if live?.status == "waiting" {
             status = "입력 대기" + title; statusState = .attention
+        } else if outcome == .awaitingReply {
+            status = "답을 기다림" + title; statusState = .attention
         } else if workState == .active {
             status = (monitor.hidden.contains(session?.id ?? "") ? "작업 중 (숨김)" : "작업 중") + title; statusState = .active
         } else if reviewState == .active {

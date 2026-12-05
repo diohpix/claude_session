@@ -86,6 +86,8 @@ final class ClaudeSessionMonitor: ObservableObject {
     private var lastStatus: [String: String] = [:]
     /// 숨긴 세션 (작업 중)
     @Published private(set) var hidden: Set<String> = []
+    /// 터미널에서 사용자의 답을 기다리는 작업 세션: 입력 대기(waiting)이거나, 완료 신호 없이 턴을 끝냄(busy → idle)
+    @Published private(set) var awaitingReply: Set<String> = []
 
     /// busy 가 되면 tterm 창에서 떼어 내고, 다음 경우 다시 띄운다.
     /// - waiting: claude 가 사용자 입력(질문 답·권한 확인)을 기다림
@@ -95,6 +97,13 @@ final class ClaudeSessionMonitor: ObservableObject {
         for (id, l) in live where managed.contains(id) {
             let prev = lastStatus[id]
             lastStatus[id] = l.status
+            // 숨기기 설정과 상관없이 "답을 기다림" 상태는 따로 기억한다
+            if l.status == "waiting"
+                || (l.status == "idle" && prev == "busy" && !completed.contains(id) && !pendingClose.contains(id)) {
+                if !awaitingReply.contains(id) { awaitingReply.insert(id) }
+            } else if l.status == "busy" || completed.contains(id) || pendingClose.contains(id) {
+                if awaitingReply.contains(id) { awaitingReply.remove(id) }
+            }
             guard enabled, prev != l.status else { continue }
             if l.status == "busy" {
                 if let tty = ttyIfTterm(l.pid), TtermControl.detach(tty: tty) { hidden.insert(id) }
@@ -112,6 +121,7 @@ final class ClaudeSessionMonitor: ObservableObject {
         for id in lastStatus.keys where live[id] == nil {
             lastStatus[id] = nil
             hidden.remove(id)
+            awaitingReply.remove(id)
         }
     }
 
