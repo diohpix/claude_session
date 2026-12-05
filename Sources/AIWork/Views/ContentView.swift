@@ -43,6 +43,14 @@ struct ContentView: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            splitView
+            Divider()
+            StatusBar()
+        }
+    }
+
+    private var splitView: some View {
         NavigationSplitView {
             SidebarView(selection: $filter)
                 .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 360)

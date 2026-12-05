@@ -71,20 +71,8 @@ struct SidebarView: View {
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                if let error = projects.loadError {
-                    Text(error).font(.caption).foregroundStyle(.red).padding(8)
-                }
-                Divider()
-                // 클릭하면 설정 창 (토큰 입력)
-                SettingsLink {
-                    DoorayStatusRow()
-                        .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 4)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                UsageSection()
-                    .padding(.horizontal, 12).padding(.bottom, 8)
+            if let error = projects.loadError {
+                Text(error).font(.caption).foregroundStyle(.red).padding(8)
             }
         }
         .sheet(isPresented: $showNewProject) {
