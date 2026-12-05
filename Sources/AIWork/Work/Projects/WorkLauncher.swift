@@ -121,7 +121,7 @@ enum WorkLauncher {
         if let permissionMode { args += ["--permission-mode", quote(permissionMode)] }
         // --add-dir 은 값을 여러 개 받으므로 '--' 로 옵션을 끝내고 작업 지시를 넘긴다.
         args += ["--", "\"$(cat \(quote(promptURL.path)))\""]
-        // tterm 이고 "작업 중 숨기기"가 켜져 있으면 창 없이 시작한다 (입력이 필요할 때 MyDog 이 띄움)
+        // tterm 이고 "작업 중 숨기기"가 켜져 있으면 창 없이 시작한다 (입력이 필요할 때 앱이 띄움)
         try launch(args: args, workDirectory: workDirectory,
                    script: runFolder.appendingPathComponent(scriptFile),
                    banner: "▶ 작업 지시: \(promptURL.path)",
@@ -142,13 +142,13 @@ enum WorkLauncher {
                    hidden: promptFile != nil && ClaudeSessionMonitor.hideWhileBusy)
     }
 
-    /// 작업을 모두 끝냈을 때 MyDog 에 완료 신호를 보내라는 지시 + 그 curl 명령만 권한 확인 없이 허용
+    /// 작업을 모두 끝냈을 때 앱에 완료 신호를 보내라는 지시 + 그 curl 명령만 권한 확인 없이 허용
     private static func completionArgs(sessionID: String) -> [String] {
         let url = "http://127.0.0.1:\(CompletionServer.port)/done/\(sessionID)"
         let command = "curl -s -m 2 -X POST \(url)"
         let instruction = """
-        이 세션은 MyDog 앱이 띄우고 관리한다.
-        사용자가 요청한 작업을 모두 끝냈을 때에만, 최종 답변을 쓰기 직전에 Bash 로 다음 명령을 한 번 실행해 MyDog 에 완료를 알려라.
+        이 세션은 AI Work 앱이 띄우고 관리한다.
+        사용자가 요청한 작업을 모두 끝냈을 때에만, 최종 답변을 쓰기 직전에 Bash 로 다음 명령을 한 번 실행해 AI Work 에 완료를 알려라.
         \(command) --data-binary '<한 줄 요약>' || true
         - <한 줄 요약> 자리에는 한 일을 한국어 한 줄로 쓴다. 작은따옴표는 쓰지 않는다.
         - 사용자에게 질문하거나 확인·승인을 기다리며 멈출 때, 일부만 끝냈을 때는 실행하지 않는다.
@@ -175,7 +175,7 @@ enum WorkLauncher {
         let claude = UserDefaults.standard.string(forKey: ClaudeCLI.pathKey).flatMap { $0.isEmpty ? nil : $0 } ?? "claude"
         let script = """
         #!/bin/zsh -l
-        # MyDog 이 만든 실행 스크립트
+        # AI Work 가 만든 실행 스크립트
         cd \(quote(workDirectory.path)) || { echo "작업 디렉터리로 이동하지 못했습니다."; exit 1; }
         clear
         echo "▶ 작업 디렉터리: $PWD"

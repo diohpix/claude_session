@@ -249,7 +249,7 @@ struct DocumentListView: View {
             }
             Button("취소", role: .cancel) { deletingDir = nil }
         } message: { dir in
-            Text("\(abbreviatePath(dir.path))\n\n소스코드 폴더는 지우지 않고 MyDog 목록에서만 뺍니다.")
+            Text("\(abbreviatePath(dir.path))\n\n소스코드 폴더는 지우지 않고 목록에서만 뺍니다.")
         }
         .onAppear { monitor.watched = Set((project.workSessions ?? []).map(\.id)) }
         .onChange(of: project.workSessions ?? []) { monitor.watched = Set((project.workSessions ?? []).map(\.id)) }
@@ -491,7 +491,7 @@ struct DocumentListView: View {
         // 작업 중이라 숨긴 터미널은 띄우지 않는다 (보려면 "이동")
         if let live = monitor.live[session.id], !monitor.hidden.contains(session.id) {
             try? ClaudeSessionMonitor.focusTerminal(pid: live.pid)
-            // 터미널이 앞으로 오므로, MyDog 창은 그 뒤에서 대화 내용을 보여 준다.
+            // 터미널이 앞으로 오므로, 앱 창은 그 뒤에서 대화 내용을 보여 준다.
         }
     }
 

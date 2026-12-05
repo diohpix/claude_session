@@ -281,7 +281,7 @@ final class ProjectStore: ObservableObject {
         save(projectID)
     }
 
-    /// 완료 신호를 기록한다. MyDog 이 띄운 세션이 아니면 false.
+    /// 완료 신호를 기록한다. 이 앱이 띄운 세션이 아니면 false.
     func markWorkSessionCompleted(_ id: String, summary: String) -> Bool {
         for p in projects.indices {
             guard let i = projects[p].workSessions?.firstIndex(where: { $0.id == id }) else { continue }
@@ -702,7 +702,7 @@ final class ProjectStore: ObservableObject {
 
     private func savePlanFile(_ text: String, plan: PlanSession, project: Project) {
         let docs = project.documents.filter { plan.documentIDs.contains($0.id) }
-        var header = "<!-- MyDog 계획 세션: \(plan.title) · \(Date().koShort) -->\n"
+        var header = "<!-- AI Work 계획 세션: \(plan.title) · \(Date().koShort) -->\n"
         header += "<!-- 문서: " + docs.map { "\($0.title) (\($0.sourceLabel))" }.joined(separator: ", ") + " -->\n\n"
         write(header + text + "\n", to: planFolderURL(of: plan, in: project), file: PlanSession.planFile)
     }

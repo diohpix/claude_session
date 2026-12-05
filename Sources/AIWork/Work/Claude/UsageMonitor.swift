@@ -19,7 +19,7 @@ final class UsageMonitor: ObservableObject {
 
     static func claude() -> UsageMonitor { UsageMonitor(fetch: { await fetchClaude() }, model: { claudeModel() }) }
 
-    /// 쓰는 모델: MyDog 설정 → ~/.claude/settings.json 의 model.
+    /// 쓰는 모델: 앱 설정 → ~/.claude/settings.json 의 model.
     /// 별칭(opus, sonnet …)이거나 설정이 없으면 최근 Claude Code 대화 기록에서 실제 모델 ID 를 찾아 "Opus 5.5" 처럼 보여 준다.
     nonisolated static func claudeModel() -> String? {
         var configured = UserDefaults.standard.string(forKey: ClaudeCLI.modelKey).flatMap { $0.isEmpty ? nil : $0 }
@@ -148,7 +148,7 @@ final class UsageMonitor: ObservableObject {
         var req = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/usage")!, timeoutInterval: 15)
         req.setValue("Bearer \(token.value)", forHTTPHeaderField: "Authorization")
         req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
-        req.setValue("MyDog", forHTTPHeaderField: "User-Agent")
+        req.setValue("AIWork", forHTTPHeaderField: "User-Agent")
         do {
             let (data, response) = try await URLSession.shared.data(for: req)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0

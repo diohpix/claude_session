@@ -1,7 +1,7 @@
 import Foundation
 
 /// Claude Code 세션 기록(jsonl)을 화면용 메시지로 읽는다.
-/// (참고: AI Sessions 의 TranscriptParser)
+/// (TranscriptParser 의 작업 세션용 간이판)
 enum SessionTranscript {
     static let maxMessageLength = 20_000
 

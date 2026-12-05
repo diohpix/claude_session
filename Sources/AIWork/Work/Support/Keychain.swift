@@ -4,8 +4,10 @@ import Security
 /// 토큰·API 키를 macOS Keychain(generic password)에 저장한다.
 /// 값은 파일이나 UserDefaults 에 남지 않는다.
 enum Keychain {
-    static let service = "MyDog"
-    
+    static let service = "AI Work"
+    /// 예전 이름으로 저장된 항목. 처음 읽을 때 새 이름으로 옮긴다.
+    private static let legacyService = "MyDog"
+
     /// 한 번 읽은 값은 메모리에 둔다 (읽을 때마다 Keychain 이 묻지 않도록). 저장·삭제하면 갱신.
     private static let cacheLock = NSLock()
     nonisolated(unsafe) private static var cache: [String: String?] = [:]
@@ -14,12 +16,16 @@ enum Keychain {
         cacheLock.lock()
         if let cached = cache[account] { cacheLock.unlock(); return cached }
         cacheLock.unlock()
-        let value = read(account: account)
+        var value = read(account: account, service: service)
+        if value == nil, let legacy = read(account: account, service: legacyService) {
+            set(legacy, account: account)
+            value = legacy
+        }
         cacheLock.lock(); cache[account] = .some(value); cacheLock.unlock()
         return value
     }
 
-    private static func read(account: String) -> String? {
+    private static func read(account: String, service: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

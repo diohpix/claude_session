@@ -7,7 +7,7 @@ import Network
 /// ```
 /// curl -s -m 2 -X POST http://127.0.0.1:<포트>/done/<세션 ID> --data-binary '<한 줄 요약>'
 /// ```
-/// MyDog 이 띄운 세션 ID 가 아니면 404 로 무시한다.
+/// 이 앱이 띄운 세션 ID 가 아니면 404 로 무시한다.
 @MainActor
 final class CompletionServer: ObservableObject {
     nonisolated static let portKey = "completionPort"

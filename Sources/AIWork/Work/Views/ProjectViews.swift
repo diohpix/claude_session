@@ -141,5 +141,5 @@ struct RenameProjectSheet: View {
 }
 
 extension Notification.Name {
-    static let secretsChanged = Notification.Name("MyDog.secretsChanged")
+    static let secretsChanged = Notification.Name("AIWork.secretsChanged")
 }

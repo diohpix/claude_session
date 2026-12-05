@@ -7,7 +7,6 @@ import Foundation
 /// Claude Code 는 실행 중인 세션마다 `~/.claude/sessions/<pid>.json` 을 남긴다
 /// (`sessionId`, `status`: busy/idle/shell, `cwd`, `startedAt` …). 대화 기록은
 /// `~/.claude/projects/<인코딩된 cwd>/<sessionId>.jsonl`. 둘 다 읽기만 한다.
-/// (참고: AI Sessions 의 SessionStore / TerminalLauncher)
 @MainActor
 final class ClaudeSessionMonitor: ObservableObject {
     struct Live: Equatable {
@@ -37,7 +36,7 @@ final class ClaudeSessionMonitor: ObservableObject {
     /// sessionId → 마지막 응답/활동 (관심 있는 세션만)
     @Published private(set) var activity: [String: Activity] = [:]
 
-    /// 기록을 읽을 세션 ID (MyDog 에서 띄운 세션)
+    /// 기록을 읽을 세션 ID (이 앱이 띄운 세션)
     var watched: Set<String> = [] {
         didSet { if watched != oldValue { refresh() } }
     }
@@ -77,7 +76,7 @@ final class ClaudeSessionMonitor: ObservableObject {
     /// 기본: 켬
     nonisolated static var hideWhileBusy: Bool { UserDefaults.standard.object(forKey: hideWhileBusyKey) as? Bool ?? true }
 
-    /// 숨기기를 적용할 세션 (MyDog 이 띄운 작업 세션 전체)
+    /// 숨기기를 적용할 세션 (이 앱이 띄운 작업 세션 전체)
     var managed: Set<String> = []
     /// 완료 신호를 받은 세션 (입력 대기로 보지 않음)
     var completed: Set<String> = []

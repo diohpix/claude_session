@@ -87,7 +87,7 @@ private struct GeneralSettingsTab: View {
             } header: {
                 Text("프로젝트 폴더")
             } footer: {
-                Footnote("프로젝트마다 이 아래에 폴더를 만들어 문서 · 계획 · 작업 기록을 둡니다. MyDog 프로젝트를 쓰려면 ~/Documents/MyDog 를 고르세요 (두 앱을 동시에 켜지 마세요).")
+                Footnote("프로젝트마다 이 아래에 폴더를 만들어 문서 · 계획 · 작업 기록을 둡니다.")
             }
         }
         .onAppear { rootPath = store.rootPath }

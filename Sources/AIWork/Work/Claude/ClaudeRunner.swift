@@ -77,7 +77,7 @@ enum ClaudeRunner {
                                  model: String?, onProgress: @escaping @MainActor (String) -> Void) async -> Outcome {
         let resume = conversation?.codexSessionID
         let today = Date().formatted(.iso8601.year().month().day())
-        // 처음이면 MyDog 의 지침과 날짜를 앞에 붙인다.
+        // 처음이면 지침과 날짜를 앞에 붙인다.
         var fullPrompt = prompt
         if resume == nil {
             // 다른 AI 로 하던 대화를 Codex 로 이어 가면 앞 대화 내용을 함께 넘긴다

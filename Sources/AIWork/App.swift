@@ -153,7 +153,7 @@ final class AppServices {
     static let shared = AppServices()
 
     let store = SessionStore()
-    /// 프로젝트·문서·계획·작업 세션 (MyDog 에서 옮겨 옴)
+    /// 프로젝트·문서·계획·작업 세션 
     let projects = ProjectStore()
     /// 작업 세션의 자동 종료·터미널 숨기기·입력 필요 감지
     let monitor = ClaudeSessionMonitor()
