@@ -113,10 +113,65 @@ struct WorkSession: Codable, Identifiable, Hashable {
     var reviews: [ReviewRound]?
     /// 사용자가 커밋한 커밋 해시
     var commitRef: String?
+    /// 그 커밋을 푸시한 시각 (다시 커밋하면 nil)
+    var pushedAt: Date?
     /// 계획이 바뀌어 회차를 새로 시작하기 전의 리뷰 기록
     var reviewHistory: [ReviewRound]?
 
     var lastReview: ReviewRound? { reviews?.last }
+
+    /// 결과 단계의 상태
+    enum Outcome {
+        /// 아직 완료 신호 전
+        case working
+        /// 리뷰 중이거나 지적을 반영하는 중
+        case reviewing
+        /// 리뷰가 실패했거나 최대 회차 뒤에도 지적이 남음
+        case needsAttention
+        /// 끝남, 커밋 전
+        case readyToCommit
+        case committed
+        case pushed
+
+        var label: String {
+            switch self {
+            case .working: return "작업 중"
+            case .reviewing: return "리뷰 중"
+            case .needsAttention: return "확인 필요"
+            case .readyToCommit: return "커밋 대기"
+            case .committed: return "커밋됨"
+            case .pushed: return "푸시됨"
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .working: return "hammer"
+            case .reviewing: return "magnifyingglass"
+            case .needsAttention: return "exclamationmark.triangle.fill"
+            case .readyToCommit: return "tray.and.arrow.up"
+            case .committed: return "checkmark.circle.fill"
+            case .pushed: return "arrow.up.circle.fill"
+            }
+        }
+    }
+
+    /// `reviewing`: 리뷰 루프가 지금 이 세션을 리뷰하고 있는지 (ProjectStore.isReviewing)
+    func outcome(reviewing: Bool) -> Outcome {
+        if pushedAt != nil { return .pushed }
+        if commitRef != nil { return .committed }
+        if reviewing { return .reviewing }
+        if let last = lastReview {
+            switch last.verdict {
+            case .running: return .reviewing
+            case .pass: return .readyToCommit
+            case .failed: return .needsAttention
+            // 지적을 받고 다시 고치는 중이면 완료 신호가 지워져 있다
+            case .fix: return last.round >= ReviewRound.maxRounds ? .needsAttention : completedAt == nil ? .reviewing : .readyToCommit
+            }
+        }
+        return completedAt == nil ? .working : .readyToCommit
+    }
 }
 
 /// 리뷰 한 번. 지적 사항이 있으면(FIX) 같은 세션을 --resume 으로 다시 열어 고치게 한다.

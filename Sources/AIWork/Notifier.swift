@@ -36,11 +36,20 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// 작업 기능(완료 신호, 리뷰, 입력 필요)의 알림. 설정의 "대기 알림" 스위치와 상관없이 보낸다.
-    static func post(title: String, body: String) {
-        shared.deliver(id: UUID().uuidString, title: title, body: body, pid: nil)
+    /// `workSession` 을 주면 알림을 눌렀을 때 그 작업 세션의 결과 단계로 간다.
+    static func post(title: String, body: String, workSession: String? = nil) {
+        shared.deliver(id: UUID().uuidString, title: title, body: body, pid: nil, workSession: workSession)
     }
 
-    private func deliver(id: String, title: String, body: String, pid: Int32?) {
+    /// 알림을 눌러 작업 세션의 결과로 가라는 요청 (object: 세션 ID)
+    static let openWorkResult = Notification.Name("AIWork.openWorkResult")
+
+    fileprivate static func openResult(_ sessionID: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        NotificationCenter.default.post(name: openWorkResult, object: sessionID)
+    }
+
+    private func deliver(id: String, title: String, body: String, pid: Int32?, workSession: String? = nil) {
         systemAuthorized { authorized in
             if authorized {
                 let content = UNMutableNotificationContent()
@@ -48,13 +57,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                 content.body = body
                 content.sound = .default
                 if let pid { content.userInfo = ["pid": Int(pid)] }
+                if let workSession { content.userInfo = ["workSession": workSession] }
                 // 같은 세션의 알림은 하나만 남도록 세션 ID를 식별자로 쓴다.
                 UNUserNotificationCenter.current().add(
                     UNNotificationRequest(identifier: id, content: content, trigger: nil)
                 )
             } else {
                 Task { @MainActor in
-                    ToastCenter.shared.show(id: id, title: title, body: body, pid: pid)
+                    ToastCenter.shared.show(id: id, title: title, body: body, pid: pid, workSession: workSession)
                 }
             }
         }
@@ -94,7 +104,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        if let pid = response.notification.request.content.userInfo["pid"] as? Int {
+        if let sessionID = response.notification.request.content.userInfo["workSession"] as? String {
+            DispatchQueue.main.async { Notifier.openResult(sessionID) }
+        } else if let pid = response.notification.request.content.userInfo["pid"] as? Int {
             DispatchQueue.main.async {
                 try? TerminalLauncher.focusTerminal(of: Int32(pid))
             }
@@ -113,11 +125,15 @@ final class ToastCenter {
 
     private var panels: [(id: String, panel: NSPanel)] = []
 
-    func show(id: String, title: String, body: String, pid: Int32?) {
+    func show(id: String, title: String, body: String, pid: Int32?, workSession: String? = nil) {
         close(id: id)  // 같은 세션의 이전 알림은 바꿔 끼운다.
 
         let view = ToastView(title: title, message: body) { [weak self] in
-            if let pid { try? TerminalLauncher.focusTerminal(of: pid) }
+            if let workSession {
+                Notifier.openResult(workSession)
+            } else if let pid {
+                try? TerminalLauncher.focusTerminal(of: pid)
+            }
             self?.close(id: id)
         }
         let host = FirstMouseHostingView(rootView: view)

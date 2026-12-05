@@ -19,6 +19,8 @@ struct ContentView: View {
     @State private var planID: UUID?
     @State private var changeSelection: ChangeSelection?
     @State private var looseSession: SessionSummary.ID?
+    /// 프로젝트를 바꾼 뒤 고를 결과 단계 (알림을 눌러 다른 화면에서 왔을 때)
+    @State private var pendingResult: String?
 
     private var projectID: UUID? {
         if case .project(let id) = filter { return id }
@@ -96,6 +98,28 @@ struct ContentView: View {
         .onChange(of: filter) {
             docID = nil; workSessionID = nil; planID = nil; changeSelection = nil; looseSession = nil
             savedFilter = filter.flatMap(Self.encode)
+            if let pending = pendingResult {
+                pendingResult = nil
+                changeSelection = .result(session: pending)
+            }
+        }
+        // 리뷰가 끝나면: 그 프로젝트를 보고 있을 때만 결과 단계를 고른다 (다른 화면은 그대로, 알림으로 안내)
+        .onReceive(projects.$resultRequest) { id in
+            guard let id else { return }
+            projects.resultRequest = nil
+            if let projectID, projects.projectID(ofWorkSession: id) == projectID {
+                changeSelection = .result(session: id)
+            }
+        }
+        // 알림을 누르면 그 작업 세션의 결과로 간다
+        .onReceive(NotificationCenter.default.publisher(for: Notifier.openWorkResult)) { note in
+            guard let id = note.object as? String, let target = projects.projectID(ofWorkSession: id) else { return }
+            if projectID == target {
+                changeSelection = .result(session: id)
+            } else {
+                pendingResult = id
+                filter = .project(target)
+            }
         }
         .onChange(of: docID) { if docID != nil { workSessionID = nil; planID = nil; changeSelection = nil; looseSession = nil } }
         .onChange(of: changeSelection) { if changeSelection != nil { docID = nil; planID = nil; looseSession = nil } }
@@ -131,6 +155,7 @@ struct ContentView: View {
             switch changeSelection {
             case .file(_, let path): FileDiffView(session: session, path: path).id(changeSelection)
             case .review(_, let round): ReviewDetailView(session: session, round: round).id(changeSelection)
+            case .result: ResultDetailView(session: session, changeSelection: $changeSelection).id(changeSelection)
             }
         } else if let planID, let project, project.planSessions?.contains(where: { $0.id == planID }) == true {
             PlanDetailView(projectID: project.id, planID: planID) { self.planID = nil }

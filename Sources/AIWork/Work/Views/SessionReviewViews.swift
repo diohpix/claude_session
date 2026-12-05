@@ -5,10 +5,12 @@ import SwiftUI
 enum ChangeSelection: Hashable {
     case file(session: String, path: String)
     case review(session: String, round: Int)
+    /// 결과 단계 (완료 요약 · 변경 · 리뷰 · 커밋/푸시)
+    case result(session: String)
 
     var sessionID: String {
         switch self {
-        case .file(let s, _), .review(let s, _): return s
+        case .file(let s, _), .review(let s, _), .result(let s): return s
         }
     }
 }
@@ -26,6 +28,8 @@ struct SessionPipelineSteps: View {
     @State private var loadError: String?
     @State private var showCommit = false
     @State private var resultText: String?
+    /// 변경된 파일 목록 펼침 (모든 카드 공통, 기억함)
+    @AppStorage("pipeline.filesExpanded") private var filesExpanded = true
 
     private var dir: URL { URL(fileURLWithPath: session.workDirectory, isDirectory: true) }
     /// 실행 중이거나 리뷰 중이면 커밋하지 않는다
@@ -42,7 +46,8 @@ struct SessionPipelineSteps: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PipelineStep(icon: "doc.on.doc", title: "변경된 파일",
-                         count: changes.isEmpty ? nil : changes.count, isLast: false) {
+                         count: changes.isEmpty ? nil : changes.count, isLast: false,
+                         expanded: $filesExpanded) {
                 HStack(spacing: 10) {
                     if let sha = session.commitRef {
                         Text("커밋됨 \(sha.prefix(7))").font(.caption2.monospaced()).foregroundStyle(.green)
@@ -74,7 +79,7 @@ struct SessionPipelineSteps: View {
             }
 
             let reviews = session.reviews ?? []
-            PipelineStep(icon: "checklist", title: "리뷰", count: nil, isLast: true) {
+            PipelineStep(icon: "checklist", title: "리뷰", count: nil, isLast: false) {
                 if let last = session.lastReview {
                     Text(SessionChangesSections.summary(last)).font(.caption.bold())
                         .foregroundStyle(SessionReviewView.color(last.verdict))
@@ -98,6 +103,17 @@ struct SessionPipelineSteps: View {
                             }
                         }
                 }
+            }
+
+            let outcome = session.outcome(reviewing: store.isReviewing(session.id))
+            PipelineStep(icon: "flag.checkered", title: "결과", count: nil, isLast: true) {
+                Label(outcome.label, systemImage: outcome.icon)
+                    .font(.caption.bold())
+                    .foregroundStyle(ResultDetailView.color(outcome))
+            } content: {
+                ResultStepRow(session: session, outcome: outcome, changeCount: changes.count,
+                              isSelected: selection == .result(session: session.id))
+                    .onTapGesture { selection = .result(session: session.id) }
             }
         }
         .task(id: reloadKey) { await reload() }
@@ -132,8 +148,12 @@ struct PipelineStep<Trailing: View, Content: View>: View {
     let title: String
     var count: Int?
     var isLast: Bool
+    /// 주면 제목 옆 ▸ 로 내용을 접고 펼 수 있다 (true = 펼침)
+    var expanded: Binding<Bool>? = nil
     @ViewBuilder var trailing: Trailing
     @ViewBuilder var content: Content
+
+    private var isExpanded: Bool { expanded?.wrappedValue ?? true }
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -151,7 +171,24 @@ struct PipelineStep<Trailing: View, Content: View>: View {
             .frame(width: 20)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(title).font(.callout.weight(.semibold))
+                    if let expanded {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.15)) { expanded.wrappedValue.toggle() }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                                Text(title).font(.callout.weight(.semibold))
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(isExpanded ? "접기" : "펼치기")
+                    } else {
+                        Text(title).font(.callout.weight(.semibold))
+                    }
                     if let count {
                         Text("\(count)").font(.caption2.bold())
                             .padding(.horizontal, 5).padding(.vertical, 1)
@@ -161,7 +198,7 @@ struct PipelineStep<Trailing: View, Content: View>: View {
                     trailing
                 }
                 .frame(minHeight: 20)
-                content
+                if isExpanded { content }
             }
             .padding(.bottom, isLast ? 0 : 10)
         }

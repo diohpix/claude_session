@@ -326,7 +326,7 @@ final class ProjectStore: ObservableObject {
         do {
             guard !(try Git.changes(dir, base: base)).isEmpty else {
                 appendReview(sessionID, ReviewRound(round: round, verdict: .pass, text: "변경된 파일이 없습니다."))
-                Notifier.post(title: "리뷰 생략 — \(session.title)", body: "변경된 파일이 없습니다.")
+                announceResult(sessionID, title: "리뷰 생략 — \(session.title)", body: "변경된 파일이 없습니다.")
                 return
             }
             diff = try Git.diffText(dir, base: base)
@@ -361,7 +361,7 @@ final class ProjectStore: ObservableObject {
         switch outcome {
         case .failure(let message):
             updateReview(sessionID, round) { $0.verdict = .failed; $0.error = message }
-            Notifier.post(title: "리뷰 실패 — \(title)", body: message)
+            announceResult(sessionID, title: "리뷰 실패 — \(title)", body: message)
         case .success(let text):
             let verdict = Self.parseVerdict(text)
             let file = runFolder.appendingPathComponent("리뷰_\(round).md")
@@ -370,9 +370,9 @@ final class ProjectStore: ObservableObject {
             updateReview(sessionID, round) { $0.verdict = verdict; $0.text = text; $0.file = file.path }
 
             if verdict == .pass {
-                Notifier.post(title: "리뷰 통과 — \(title)", body: "라운드 \(round). 커밋·푸시 여부를 결정하세요.")
+                announceResult(sessionID, title: "리뷰 통과 — \(title)", body: "라운드 \(round). 결과를 보고 커밋·푸시 여부를 결정하세요.")
             } else if round >= ReviewRound.maxRounds {
-                Notifier.post(title: "리뷰 \(round)회 후에도 지적 남음 — \(title)",
+                announceResult(sessionID, title: "리뷰 \(round)회 후에도 지적 남음 — \(title)",
                               body: "자동 반영을 멈췄습니다. 리뷰 내용을 확인하세요.")
             } else {
                 // 같은 세션을 다시 열어 지적 사항을 반영시킨다
@@ -474,13 +474,27 @@ final class ProjectStore: ObservableObject {
     func commit(_ sessionID: String, message: String) throws -> String {
         guard let (_, s) = locateSession(sessionID) else { throw StoreError.message("세션을 찾지 못했습니다.") }
         let sha = try Git.commitAll(URL(fileURLWithPath: s.workDirectory, isDirectory: true), message: message)
-        updateSession(sessionID) { $0.commitRef = sha }
+        updateSession(sessionID) { $0.commitRef = sha; $0.pushedAt = nil }
         return sha
     }
 
     func push(_ sessionID: String) throws -> String {
         guard let (_, s) = locateSession(sessionID) else { throw StoreError.message("세션을 찾지 못했습니다.") }
-        return try Git.push(URL(fileURLWithPath: s.workDirectory, isDirectory: true))
+        let out = try Git.push(URL(fileURLWithPath: s.workDirectory, isDirectory: true))
+        updateSession(sessionID) { $0.pushedAt = Date() }
+        return out
+    }
+
+    /// 작업 세션이 들어 있는 프로젝트
+    func projectID(ofWorkSession id: String) -> UUID? { locateSession(id)?.0 }
+
+    /// 리뷰가 끝나 결과를 볼 차례인 작업 세션. 화면이 그 세션의 결과 단계를 고르고 nil 로 돌려놓는다.
+    @Published var resultRequest: String?
+
+    /// 결과 단계를 보여 줄 때: 화면에 알리고, 누르면 결과로 가는 알림을 보낸다.
+    private func announceResult(_ sessionID: String, title: String, body: String) {
+        resultRequest = sessionID
+        Notifier.post(title: title, body: body, workSession: sessionID)
     }
 
     /// 이어서 열 때 완료 표시를 지운다.
