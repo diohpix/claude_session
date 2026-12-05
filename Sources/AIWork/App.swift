@@ -66,7 +66,6 @@ struct AIWorkApp: App {
     /// 이 Mac의 모든 Claude·Codex 세션 (관찰)
     private var store: SessionStore { services.store }
     @ObservedObject private var projects = AppServices.shared.projects
-    @ObservedObject private var hub = AppServices.shared.hub
     @ObservedObject private var monitor = AppServices.shared.monitor
     @ObservedObject private var completion = AppServices.shared.completion
     @ObservedObject private var usage = AppServices.shared.usage
@@ -76,7 +75,6 @@ struct AIWorkApp: App {
             ContentView()
                 .environment(store)
                 .environmentObject(projects)
-                .environmentObject(hub)
                 .environmentObject(monitor)
                 .environmentObject(completion)
                 .environmentObject(usage)
@@ -97,7 +95,6 @@ struct AIWorkApp: App {
 
         Settings {
             AppSettingsView()
-                .environmentObject(hub)
                 .environmentObject(projects)
                 .environmentObject(completion)
         }
@@ -136,7 +133,7 @@ struct LicensesView: View {
     }
 }
 
-/// 창과 상관없이 앱이 켜져 있는 동안 도는 것들 (세션 감시, 완료 신호 서버, MCP, 사용량).
+/// 창과 상관없이 앱이 켜져 있는 동안 도는 것들 (세션 감시, 완료 신호 서버, 사용량).
 @MainActor
 final class AppServices {
     static let shared = AppServices()
@@ -144,7 +141,6 @@ final class AppServices {
     let store = SessionStore()
     /// 프로젝트·문서·계획·작업 세션 (MyDog 에서 옮겨 옴)
     let projects = ProjectStore()
-    let hub = MCPHub()
     /// 작업 세션의 자동 종료·터미널 숨기기·입력 필요 감지
     let monitor = ClaudeSessionMonitor()
     let completion = CompletionServer()
@@ -164,15 +160,11 @@ final class AppServices {
             ManagedSessions.ids = Set(sessions.map(\.id))
         }
         startCompletionServer()
-        Task {
-            await hub.reload()
-            await hub.connectAll()
-        }
     }
 
     /// 작업 세션의 완료 신호를 받으면: 기록 → 알림 → (설정에 따라) 대기 상태가 될 때 종료
     private func startCompletionServer() {
-        let store = self.projects, monitor = self.monitor, hub = self.hub
+        let store = self.projects, monitor = self.monitor
         completion.onDone = { sessionID, summary in
             guard store.markWorkSessionCompleted(sessionID, summary: summary) else { return false }
             let session = store.workSession(sessionID)
@@ -186,7 +178,7 @@ final class AppServices {
             if autoClose || review { monitor.closeWhenIdle(sessionID) }
             return true
         }
-        monitor.onClosedAfterDone = { sessionID in store.reviewAfterDone(sessionID, hub: hub) }
+        monitor.onClosedAfterDone = { sessionID in store.reviewAfterDone(sessionID) }
         monitor.onNeedsInput = { sessionID, reason in
             let title = store.workSession(sessionID)?.title ?? "작업 세션"
             let why = reason.map { " (\($0))" } ?? ""

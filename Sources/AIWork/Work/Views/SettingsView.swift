@@ -172,7 +172,6 @@ private struct StatusDotLabelStyle: LabelStyle {
 
 private struct AISettingsTab: View {
     @AppStorage(AIStage.workModelKey) private var workModel = ""
-    @AppStorage(ClaudeRunner.backendKey) private var backend = ClaudeBackend.cli.rawValue
     @AppStorage(ClaudeCLI.pathKey) private var cliPath = ""
     @AppStorage(ClaudeCLI.modelKey) private var cliModel = ""
     @AppStorage(CodexCLI.pathKey) private var codexPath = ""
@@ -203,22 +202,12 @@ private struct AISettingsTab: View {
             }
 
             Section {
-                Picker("호출 방식", selection: $backend) {
-                    ForEach(ClaudeBackend.allCases) { Text($0.label).tag($0.rawValue) }
-                }
-                if backend == ClaudeBackend.cli.rawValue {
-                    TextField("claude 경로", text: $cliPath, prompt: Text("비우면 PATH 에서 찾음"))
-                    TextField("기본 모델", text: $cliModel, prompt: Text("비우면 Claude Code 기본 모델"))
-                } else {
-                    SecretField(title: "API 키", account: Keychain.anthropicAPIKey)
-                    LabeledContent("모델", value: ClaudeClient.model)
-                }
+                TextField("claude 경로", text: $cliPath, prompt: Text("비우면 PATH 에서 찾음"))
+                TextField("기본 모델", text: $cliModel, prompt: Text("비우면 Claude Code 기본 모델"))
             } header: {
                 Text("Claude")
             } footer: {
-                Footnote(backend == ClaudeBackend.cli.rawValue
-                         ? "로그인된 Claude Code 계정으로 실행합니다. 파일·Bash 도구와 사용자 설정·훅은 끄고, ANTHROPIC_API_KEY 는 넘기지 않습니다."
-                         : "API 키는 Keychain 에 저장됩니다.")
+                Footnote("로그인된 Claude Code 계정으로 claude -p 를 실행합니다. 파일·Bash 도구와 사용자 설정·훅은 끄고, ANTHROPIC_API_KEY 는 넘기지 않습니다.")
             }
 
             Section {
@@ -235,9 +224,8 @@ private struct AISettingsTab: View {
 // MARK: - 연결
 
 private struct ConnectionSettingsTab: View {
-    @EnvironmentObject private var hub: MCPHub
     @AppStorage(DoorayClient.baseURLKey) private var doorayBase = DoorayClient.defaultBaseURL
-    @State private var configPath = ""
+    @State private var servers: [String] = []
 
     var body: some View {
         SettingsPage {
@@ -251,29 +239,26 @@ private struct ConnectionSettingsTab: View {
             }
 
             Section {
-                LabeledContent("mcp.json") {
-                    HStack {
-                        TextField("", text: $configPath).labelsHidden()
-                        Button("찾아보기…") { if let p = chooseFile() { configPath = p } }
+                if servers.isEmpty {
+                    Text("등록된 서버 없음").foregroundStyle(.secondary)
+                } else {
+                    ForEach(servers, id: \.self) { name in
+                        Label(name, systemImage: "puzzlepiece.extension")
                     }
-                }
-                HStack {
-                    Spacer()
-                    Button("적용하고 다시 연결") {
-                        hub.configPath = configPath
-                        Task { await hub.reload(); await hub.connectAll() }
-                    }
-                }
-                ForEach(hub.requiredSecrets.filter { $0 != DoorayClient.tokenName }, id: \.self) { name in
-                    SecretField(title: name, account: name)
                 }
             } header: {
-                Text("MCP 서버 (선택)")
+                HStack {
+                    Text("MCP 서버 (Claude Code)")
+                    Spacer()
+                    Button("새로 고침", systemImage: "arrow.clockwise") { servers = ClaudeMCPServers.userScoped() }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                }
             } footer: {
-                Footnote("Dooray 외의 문서가 필요할 때 연결합니다. mcp.json 의 ${이름} 값은 여기 저장한 값으로 채웁니다.")
+                Footnote("Dooray 가 아닌 문서를 가져오거나 문서에 이어서 질문할 때, Claude Code 에 사용자 범위로 등록된 MCP 서버를 씁니다. 등록: 터미널에서 claude mcp add --scope user <이름> …")
             }
         }
-        .onAppear { configPath = hub.configPath }
+        .onAppear { servers = ClaudeMCPServers.userScoped() }
     }
 }
 
@@ -282,14 +267,6 @@ private func chooseFolder() -> String? {
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
     panel.canCreateDirectories = true
-    return panel.runModal() == .OK ? panel.url?.path : nil
-}
-
-private func chooseFile() -> String? {
-    let panel = NSOpenPanel()
-    panel.canChooseDirectories = false
-    panel.canChooseFiles = true
-    panel.allowedContentTypes = [.json]
     return panel.runModal() == .OK ? panel.url?.path : nil
 }
 

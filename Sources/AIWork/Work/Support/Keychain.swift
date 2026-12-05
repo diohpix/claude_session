@@ -5,8 +5,7 @@ import Security
 /// 값은 파일이나 UserDefaults 에 남지 않는다.
 enum Keychain {
     static let service = "MyDog"
-    static let anthropicAPIKey = "ANTHROPIC_API_KEY"
-
+    
     /// 한 번 읽은 값은 메모리에 둔다 (읽을 때마다 Keychain 이 묻지 않도록). 저장·삭제하면 갱신.
     private static let cacheLock = NSLock()
     nonisolated(unsafe) private static var cache: [String: String?] = [:]

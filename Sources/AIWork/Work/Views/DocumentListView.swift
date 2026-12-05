@@ -2,7 +2,6 @@ import SwiftUI
 
 struct DocumentListView: View {
     @EnvironmentObject private var store: ProjectStore
-    @EnvironmentObject private var hub: MCPHub
     @EnvironmentObject private var monitor: ClaudeSessionMonitor
     let projectID: UUID?
     @Binding var selection: UUID?
@@ -263,7 +262,7 @@ struct DocumentListView: View {
                     catch { alertMessage = error.localizedDescription }
                 } else {
                     do {
-                        selection = try store.addDocument(url: url.absoluteString, to: project.id, hub: hub)
+                        selection = try store.addDocument(url: url.absoluteString, to: project.id)
                         handled = true
                     } catch {
                         alertMessage = error.localizedDescription
@@ -312,7 +311,7 @@ struct DocumentListView: View {
         }
         do {
             let before = Set((project.planSessions ?? []).map(\.id))
-            try store.runAutoNow(documentIDs: ids, in: project.id, hub: hub)
+            try store.runAutoNow(documentIDs: ids, in: project.id)
             // 바로 계획 단계로 넘어갔으면 그 계획 세션을 열어 진행 상황을 보여 준다.
             if let plan = store.project(project.id)?.planSessions?.first(where: { !before.contains($0.id) }) {
                 selectPlan(plan.id)
@@ -350,7 +349,7 @@ struct DocumentListView: View {
 
     private func checkUpdate(_ doc: DocumentItem, _ project: Project) {
         Task {
-            let r = await store.checkUpdate(doc.id, in: project.id, hub: hub)
+            let r = await store.checkUpdate(doc.id, in: project.id)
             let used = (store.project(project.id)?.planSessions ?? []).contains { $0.documentIDs.contains(doc.id) }
             alertMessage = Self.singleReportText(r, title: doc.title, usedInPlan: used)
         }
@@ -553,10 +552,10 @@ struct DocumentListView: View {
         } else {
             Button("갱신 (변경 확인)") { checkUpdate(doc, project) }
                 .disabled(!canCheck(doc))
-            Button("원문 다시 가져오기") { store.refetch(doc.id, in: project.id, hub: hub) }
+            Button("원문 다시 가져오기") { store.refetch(doc.id, in: project.id) }
                 .disabled(store.isRunning(doc.id))
         }
-        Button("다시 분석") { store.reanalyze(doc.id, in: project.id, hub: hub) }
+        Button("다시 분석") { store.reanalyze(doc.id, in: project.id) }
             .disabled(store.isRunning(doc.id))
         Divider()
         Button("Finder 에서 열기") { store.revealInFinder(store.folderURL(of: doc, in: project)) }
@@ -645,7 +644,6 @@ struct DocumentRow: View {
 
 struct AddDocumentSheet: View {
     @EnvironmentObject private var store: ProjectStore
-    @EnvironmentObject private var hub: MCPHub
     @Environment(\.dismiss) private var dismiss
     let projectID: UUID
     var onAdd: (UUID) -> Void
@@ -690,7 +688,7 @@ struct AddDocumentSheet: View {
         var errors: [String] = []
         var last: UUID?
         for url in urls {
-            do { last = try store.addDocument(url: url, to: projectID, hub: hub) }
+            do { last = try store.addDocument(url: url, to: projectID) }
             catch { errors.append("\(url): \(error.localizedDescription)") }
         }
         if let last { onAdd(last) }

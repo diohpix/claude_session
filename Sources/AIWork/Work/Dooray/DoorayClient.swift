@@ -1,5 +1,4 @@
 import Foundation
-import MCP
 
 /// Dooray 웹 URL 에서 해석한 문서 참조.
 enum DoorayReference: Equatable, CustomStringConvertible {
@@ -66,7 +65,7 @@ struct DoorayClient {
     var onRequest: ((String, Int, String?) -> Void)?
 
     static func fromEnvironment() throws -> DoorayClient {
-        guard let token = Placeholder.lookup(tokenName) else { throw DoorayError.missingToken }
+        guard let token = Secrets.lookup(tokenName) else { throw DoorayError.missingToken }
         let base = UserDefaults.standard.string(forKey: baseURLKey)
             ?? ProcessInfo.processInfo.environment["DOORAY_API_BASE"]
             ?? defaultBaseURL
@@ -90,7 +89,7 @@ struct DoorayClient {
             let (post, path) = try await firstSuccess(paths)
             // 댓글은 실패해도 무시
             let pid = projectId ?? post["projectId"]?.stringValue ?? post["project"]?.objectValue?["id"]?.stringValue
-            var comments: [Value] = []
+            var comments: [JSONValue] = []
             if let pid, let logs = try? await get("/project/v1/projects/\(pid)/posts/\(postId)/logs?size=100") {
                 comments = logs.arrayValue ?? []
             }
@@ -100,7 +99,7 @@ struct DoorayClient {
 
     // MARK: - HTTP
 
-    private func firstSuccess(_ paths: [String]) async throws -> ([String: Value], String) {
+    private func firstSuccess(_ paths: [String]) async throws -> ([String: JSONValue], String) {
         var errors: [String] = []
         for path in paths {
             do {
@@ -114,7 +113,7 @@ struct DoorayClient {
     }
 
     /// 응답의 `result` 를 돌려준다. `header.isSuccessful == false` 면 오류.
-    func get(_ path: String) async throws -> Value {
+    func get(_ path: String) async throws -> JSONValue {
         guard let url = URL(string: baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + path) else {
             throw DoorayError.invalidURL(path)
         }
@@ -123,7 +122,7 @@ struct DoorayClient {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        let json = try? JSONDecoder().decode(Value.self, from: data)
+        let json = try? JSONDecoder().decode(JSONValue.self, from: data)
         let header = json?.objectValue?["header"]?.objectValue
         let message = header?["resultMessage"]?.stringValue
         onRequest?(path, status, message)
@@ -139,13 +138,13 @@ struct DoorayClient {
 
     // MARK: - Markdown 변환
 
-    private static func title(_ obj: [String: Value]) -> String {
+    private static func title(_ obj: [String: JSONValue]) -> String {
         let subject = obj["subject"]?.stringValue ?? obj["title"]?.stringValue ?? "(제목 없음)"
         if let number = obj["taskNumber"]?.stringValue { return "[\(number)] \(subject)" }
         return subject
     }
 
-    private static func body(_ obj: [String: Value]) -> String {
+    private static func body(_ obj: [String: JSONValue]) -> String {
         let body = obj["body"]?.objectValue
         let content = body?["content"]?.stringValue ?? ""
         let mime = body?["mimeType"]?.stringValue ?? ""
@@ -153,7 +152,7 @@ struct DoorayClient {
         return content
     }
 
-    private static func memberNames(_ value: Value?) -> String {
+    private static func memberNames(_ value: JSONValue?) -> String {
         let list = value?.arrayValue ?? (value.map { [$0] } ?? [])
         let names = list.compactMap { v -> String? in
             let o = v.objectValue
@@ -165,12 +164,12 @@ struct DoorayClient {
         return names.isEmpty ? "-" : names.joined(separator: ", ")
     }
 
-    private static func date(_ value: Value?) -> String {
+    private static func date(_ value: JSONValue?) -> String {
         guard let s = value?.stringValue else { return "-" }
         return String(s.prefix(16)).replacingOccurrences(of: "T", with: " ")
     }
 
-    static func wikiMarkdown(_ page: [String: Value], url: String) -> String {
+    static func wikiMarkdown(_ page: [String: JSONValue], url: String) -> String {
         var md = "# \(title(page))\n\n"
         md += "- 종류: 위키 페이지\n- URL: \(url)\n"
         md += "- 작성자: \(memberNames(page["creator"]))\n"
@@ -180,7 +179,7 @@ struct DoorayClient {
         return md
     }
 
-    static func taskMarkdown(_ post: [String: Value], comments: [Value], url: String) -> String {
+    static func taskMarkdown(_ post: [String: JSONValue], comments: [JSONValue], url: String) -> String {
         let users = post["users"]?.objectValue
         var md = "# \(title(post))\n\n"
         md += "- 종류: 프로젝트 업무\n- URL: \(url)\n"

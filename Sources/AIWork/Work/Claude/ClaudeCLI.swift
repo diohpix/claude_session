@@ -1,11 +1,11 @@
 import Foundation
-import MCP
 
 /// Claude Code CLI (`claude -p`) 로 Claude 를 호출한다.
 /// - 로그인된 Claude Code 계정을 사용한다 (API 키 불필요).
 /// - 기본 도구(파일/Bash 등)는 끄고, 사용자 설정·훅도 읽지 않는다.
 ///   (계획 세션처럼 코드를 봐야 할 때만 읽기 전용 도구 `Read/Grep/Glob` 를 켜고 `--add-dir` 로 폴더를 허용한다)
-/// - MCP 서버를 넘기면 그 서버의 도구만 허용한다.
+/// - MCP 는 기본으로 끈다 (`--strict-mcp-config`). `mcpServerNames` 를 주면 Claude Code 설정(~/.claude.json)에
+///   사용자 범위로 등록된 MCP 서버를 읽게 하고, 그 서버들의 도구만 허용한다.
 /// - 이어서 질문할 때는 `--resume <session_id>` 로 같은 대화를 이어 간다.
 ///   (세션은 실행 디렉터리 기준으로 저장되므로 항상 같은 `cwd` 로 실행해야 한다)
 enum ClaudeCLI {
@@ -18,7 +18,7 @@ enum ClaudeCLI {
         var resumeSessionID: String?
         var cwd: URL
         var persistSession: Bool
-        var mcpConfigPath: String?
+        /// 허용할 MCP 서버 (Claude Code 에 사용자 범위로 등록된 이름). 비우면 MCP 없음.
         var mcpServerNames: [String] = []
         /// 읽을 수 있게 할 폴더 (지정하면 읽기 전용 도구를 켠다)
         var readableDirectories: [URL] = []
@@ -41,18 +41,16 @@ enum ClaudeCLI {
             "--output-format", "stream-json",
             "--verbose",
             "--tools", req.readableDirectories.isEmpty ? "" : readOnlyTools.joined(separator: ","),
-            "--setting-sources", "",
+            // MCP 서버 목록(~/.claude.json)은 "local" 설정 소스에 딸려 온다. MCP 가 필요 없으면 아무 설정도 읽지 않는다.
+            "--setting-sources", req.mcpServerNames.isEmpty ? "" : "local",
             "--append-system-prompt", req.systemPrompt,
-            "--strict-mcp-config",
         ]
+        if req.mcpServerNames.isEmpty { args.append("--strict-mcp-config") }
         if let model = req.model.flatMap({ $0.isEmpty ? nil : $0 }) ?? UserDefaults.standard.string(forKey: modelKey), !model.isEmpty {
             args += ["--model", model]
         }
         var allowed: [String] = []
-        if let config = req.mcpConfigPath, !req.mcpServerNames.isEmpty {
-            args += ["--mcp-config", config]
-            allowed += req.mcpServerNames.map { "mcp__\($0)" }
-        }
+        allowed += req.mcpServerNames.map { "mcp__\($0)" }
         if !req.readableDirectories.isEmpty {
             args += ["--add-dir"] + req.readableDirectories.map(\.path)
             allowed += readOnlyTools
@@ -77,10 +75,6 @@ enum ClaudeCLI {
         env["PATH"] = ShellEnvironment.loginPATH
         // API 키가 있으면 CLI 가 로그인 계정 대신 API 키로 과금하므로 넘기지 않는다.
         env.removeValue(forKey: "ANTHROPIC_API_KEY")
-        // mcp.json 의 ${NAME} 은 Claude Code 가 환경변수로 치환한다 → Keychain 값을 넘겨 준다.
-        for name in req.mcpServerNames.isEmpty ? [] : secretNames(in: req.mcpConfigPath) {
-            if let v = Placeholder.lookup(name) { env[name] = v }
-        }
         process.environment = env
 
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
@@ -113,7 +107,7 @@ enum ClaudeCLI {
 
             for try await line in stdout.fileHandleForReading.bytes.lines {
                 guard let data = line.data(using: .utf8),
-                      let event = (try? JSONDecoder().decode(Value.self, from: data))?.objectValue else { continue }
+                      let event = (try? JSONDecoder().decode(JSONValue.self, from: data))?.objectValue else { continue }
                 if let s = event["session_id"]?.stringValue { sessionID = s }
 
                 switch event["type"]?.stringValue {
@@ -175,16 +169,11 @@ enum ClaudeCLI {
         return ("claude", name)
     }
 
-    private static func toolResultText(_ content: Value?) -> String {
+    private static func toolResultText(_ content: JSONValue?) -> String {
         if let s = content?.stringValue { return s }
         return (content?.arrayValue ?? [])
             .compactMap { $0.objectValue?["text"]?.stringValue }
             .joined(separator: "\n")
-    }
-
-    private static func secretNames(in configPath: String?) -> [String] {
-        guard let configPath, let file = try? MCPConfigFile.load(from: configPath) else { return [] }
-        return Array(Set(file.mcpServers.values.flatMap(\.placeholderNames)))
     }
 
     enum CLIError: LocalizedError {

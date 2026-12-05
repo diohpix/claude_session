@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import MCP
 
 /// 프로젝트(로컬 디렉터리)와 문서 처리(MCP 로 가져오기 → Claude 분석)를 관리한다.
 @MainActor
@@ -154,9 +153,9 @@ final class ProjectStore: ObservableObject {
 
     /// 문서 하나를 Dooray 에서 다시 받아 변경을 확인한다.
     /// 바뀌었고 그 문서가 계획 세션에 쓰였으면 → 다시 분석 → 계획 재생성
-    func checkUpdate(_ docID: UUID, in projectID: UUID, hub: MCPHub) async -> CheckReport {
+    func checkUpdate(_ docID: UUID, in projectID: UUID) async -> CheckReport {
         let report = await checkUpdates(projectID: projectID, only: [docID])
-        if !report.changed.isEmpty { documentSourceChanged(docID, in: projectID, hub: hub) }
+        if !report.changed.isEmpty { documentSourceChanged(docID, in: projectID) }
         return report
     }
 
@@ -170,14 +169,14 @@ final class ProjectStore: ObservableObject {
     }
 
     /// 원문이 바뀐 문서가 계획에 쓰였으면: 문서를 다시 분석하고, 끝나면 그 계획들을 새로 만든다.
-    private func documentSourceChanged(_ docID: UUID, in projectID: UUID, hub: MCPHub) {
+    private func documentSourceChanged(_ docID: UUID, in projectID: UUID) {
         guard !plans(using: docID, in: projectID).isEmpty else { return }
         pendingPlanRegen[projectID, default: []].insert(docID)
-        if !isRunning(docID) { reanalyze(docID, in: projectID, hub: hub) }
+        if !isRunning(docID) { reanalyze(docID, in: projectID) }
     }
 
     /// 대기 중인 문서의 분석이 모두 끝났으면 → 그 문서를 쓴 계획 세션을 지우고 같은 설정으로 다시 만든다.
-    private func regeneratePlansIfReady(hub: MCPHub) {
+    private func regeneratePlansIfReady() {
         for (projectID, docIDs) in pendingPlanRegen {
             guard !docIDs.contains(where: { isRunning($0) }) else { continue }
             pendingPlanRegen[projectID] = nil
@@ -192,7 +191,7 @@ final class ProjectStore: ObservableObject {
             let hadWork = !(project.workSessions ?? []).isEmpty
             do {
                 try startPlan(documentIDs: docs, workDirectories: dirs, request: old.request,
-                              in: projectID, hub: hub, autoStartWork: hadWork)
+                              in: projectID, autoStartWork: hadWork)
                 Notifier.post(title: "문서가 바뀌어 계획을 다시 만듭니다",
                               body: old.title + (hadWork ? "\n새 계획이 나오면 작업 세션을 새로 시작합니다." : ""))
             } catch {
@@ -313,7 +312,7 @@ final class ProjectStore: ObservableObject {
     func isReviewing(_ sessionID: String) -> Bool { reviewTasks[sessionID] != nil }
 
     /// 완료 신호 뒤 세션을 종료했으면 → 변경 사항을 리뷰하고, 지적이 있으면 같은 세션에 반영시킨다 (최대 5회).
-    func reviewAfterDone(_ sessionID: String, hub: MCPHub) {
+    func reviewAfterDone(_ sessionID: String) {
         guard Self.reviewLoopEnabled, reviewTasks[sessionID] == nil,
               let (projectID, session) = locateSession(sessionID), let base = session.baseRef,
               let project = project(projectID) else { return }
@@ -341,7 +340,7 @@ final class ProjectStore: ObservableObject {
         reviewTasks[sessionID] = Task { [weak self] in
             let outcome = await ClaudeRunner.run(prompt: prompt, conversation: nil,
                                                  cwd: runFolder.appendingPathComponent("리뷰", isDirectory: true),
-                                                 hub: hub, persist: false, useMCP: false,
+                                                 persist: false, useMCP: false,
                                                  readableDirectories: [dir, project.directory], stage: .review) { [weak self] in
                 self?.reviewProgress[sessionID] = "코드 리뷰 \(round)/\(ReviewRound.maxRounds) — \($0)"
             }
@@ -355,7 +354,7 @@ final class ProjectStore: ObservableObject {
 
     func cancelReview(_ sessionID: String) { reviewTasks[sessionID]?.cancel() }
 
-    private func finishReview(_ sessionID: String, round: Int, outcome: ConversationEngine.Outcome.Result,
+    private func finishReview(_ sessionID: String, round: Int, outcome: ClaudeRunner.Outcome.Result,
                               dir: URL, runFolder: URL, projectDirectory: URL) {
         let title = workSession(sessionID)?.title ?? "작업 세션"
         switch outcome {
@@ -529,7 +528,7 @@ final class ProjectStore: ObservableObject {
     /// 선택한 문서들로 계획 세션을 만들고 Claude 에게 작업 계획을 요청한다.
     @discardableResult
     func startPlan(documentIDs: [UUID], workDirectories: [URL], request: String,
-                   in projectID: UUID, hub: MCPHub, autoStartWork: Bool = false) throws -> UUID {
+                   in projectID: UUID, autoStartWork: Bool = false) throws -> UUID {
         guard let p = projects.firstIndex(where: { $0.id == projectID }) else {
             throw StoreError.message("프로젝트를 찾을 수 없습니다.")
         }
@@ -565,14 +564,14 @@ final class ProjectStore: ObservableObject {
         save(projectID)
         try? FileManager.default.createDirectory(at: planFolderURL(of: plan, in: project), withIntermediateDirectories: true)
 
-        let codeDirs = ClaudeRunner.backend == .cli ? workDirectories : []
+        let codeDirs = workDirectories
         let prompt = planPrompt(docs: docs, request: plan.request, codeDirectories: codeDirs, project: project)
-        runPlan(plan.id, projectID: projectID, hub: hub, prompt: prompt, label: "\(AIStage.plan.provider.label) 가 문서를 종합해 계획을 세우는 중…")
+        runPlan(plan.id, projectID: projectID, prompt: prompt, label: "\(AIStage.plan.provider.label) 가 문서를 종합해 계획을 세우는 중…")
         return plan.id
     }
 
     /// 계획 세션에서 이어서 질문한다 (계획 수정 요청 포함).
-    func askPlan(_ question: String, plan planID: UUID, in projectID: UUID, hub: MCPHub) {
+    func askPlan(_ question: String, plan planID: UUID, in projectID: UUID) {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, tasks[planID] == nil else { return }
         updatePlan(projectID, planID) { $0.conversation.messages.append(ChatMessage(role: .user, text: q)) }
@@ -582,7 +581,7 @@ final class ProjectStore: ObservableObject {
         (계획을 바꾸는 요청이면 바뀐 부분만이 아니라 수정된 전체 계획을 처음 형식 그대로 다시 써 주세요. \
         질문에 답하는 것이면 계획을 다시 쓰지 말고 답만 해 주세요.)
         """
-        runPlan(planID, projectID: projectID, hub: hub, prompt: prompt, label: "Claude 에게 질문하는 중…")
+        runPlan(planID, projectID: projectID, prompt: prompt, label: "Claude 에게 질문하는 중…")
     }
 
     /// 계획 세션의 마지막 답변을 계획.md 로 저장한다.
@@ -652,7 +651,7 @@ final class ProjectStore: ObservableObject {
         return text
     }
 
-    private func runPlan(_ planID: UUID, projectID: UUID, hub: MCPHub, prompt: String, label: String) {
+    private func runPlan(_ planID: UUID, projectID: UUID, prompt: String, label: String) {
         guard tasks[planID] == nil,
               let project = project(projectID),
               let plan = project.planSessions?.first(where: { $0.id == planID }) else { return }
@@ -666,7 +665,7 @@ final class ProjectStore: ObservableObject {
         progress[planID] = label
         tasks[planID] = Task { [weak self] in
             let outcome = await ClaudeRunner.run(prompt: prompt, conversation: conversation, cwd: cwd,
-                                                 hub: hub, persist: true, useMCP: false,
+                                                 persist: true, useMCP: false,
                                                  readableDirectories: codeDirs, stage: .plan) { [weak self] in
                 self?.progress[planID] = $0
             }
@@ -675,7 +674,6 @@ final class ProjectStore: ObservableObject {
                 switch outcome.result {
                 case .success(let text):
                     p.conversation.messages.append(ChatMessage(role: .assistant, text: text, toolCalls: outcome.toolCalls))
-                    p.conversation.apiMessages = outcome.apiMessages
                     p.conversation.cliSessionID = outcome.sessionID ?? p.conversation.cliSessionID
                     p.conversation.codexSessionID = outcome.codexSessionID ?? p.conversation.codexSessionID
                     p.status = .done
@@ -730,7 +728,7 @@ final class ProjectStore: ObservableObject {
 
     /// 지금 있는 문서로 자동 진행을 시작한다.
     /// 분석이 안 끝난(실패한) 문서는 다시 분석한 뒤, 모두 끝나면 계획 → 작업 시작으로 이어진다.
-    func runAutoNow(documentIDs: [UUID], in projectID: UUID, hub: MCPHub) throws {
+    func runAutoNow(documentIDs: [UUID], in projectID: UUID) throws {
         guard let project = project(projectID) else { return }
         let docs = project.documents.filter { documentIDs.contains($0.id) }
         guard !docs.isEmpty else { throw StoreError.message("진행할 문서가 없습니다. 문서를 추가하세요.") }
@@ -741,13 +739,13 @@ final class ProjectStore: ObservableObject {
         autoBatches[projectID] = Set(docs.map(\.id))
         for doc in docs where doc.status != .done && !isRunning(doc.id) {
             let hasSource = sourceText(of: doc, in: project) != nil
-            process(docID: doc.id, projectID: projectID, hub: hub, fetch: !hasSource)
+            process(docID: doc.id, projectID: projectID, fetch: !hasSource)
         }
-        advanceAutoBatches(hub: hub)
+        advanceAutoBatches()
     }
 
     /// 묶음의 문서가 모두 처리됐으면 → 성공한 문서와 프로젝트의 작업 디렉터리로 계획 세션 시작 (끝나면 작업 시작)
-    private func advanceAutoBatches(hub: MCPHub) {
+    private func advanceAutoBatches() {
         for (projectID, ids) in autoBatches {
             guard !ids.contains(where: { isRunning($0) }) else { continue }
             autoBatches[projectID] = nil
@@ -760,7 +758,7 @@ final class ProjectStore: ObservableObject {
             let dirs = project.workDirectories.filter { FileManager.default.fileExists(atPath: $0.path) }
             do {
                 try startPlan(documentIDs: docs.map(\.id), workDirectories: dirs, request: "",
-                              in: projectID, hub: hub, autoStartWork: true)
+                              in: projectID, autoStartWork: true)
             } catch {
                 Notifier.post(title: "자동 진행 멈춤", body: error.localizedDescription)
             }
@@ -827,7 +825,7 @@ final class ProjectStore: ObservableObject {
 
     /// 문서 URL 을 추가하고 가져오기 → 분석을 시작한다.
     @discardableResult
-    func addDocument(url rawURL: String, to projectID: UUID, hub: MCPHub) throws -> UUID {
+    func addDocument(url rawURL: String, to projectID: UUID) throws -> UUID {
         let url = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let parsed = URL(string: url), parsed.scheme?.hasPrefix("http") == true else {
             throw StoreError.message("올바른 URL 이 아닙니다.")
@@ -845,7 +843,7 @@ final class ProjectStore: ObservableObject {
         projects[p].documents.insert(doc, at: 0)
         save(projectID)
         if projects[p].autoRun == true { autoBatches[projectID, default: []].insert(id) }
-        process(docID: id, projectID: projectID, hub: hub, fetch: true)
+        process(docID: id, projectID: projectID, fetch: true)
         return id
     }
 
@@ -874,7 +872,7 @@ final class ProjectStore: ObservableObject {
     }
 
     /// 직접 작성한 문서를 고친다. 내용이 바뀌면 다시 분석하고, 계획에 쓰였으면 계획도 다시 만든다.
-    func updateWrittenDocument(_ docID: UUID, title rawTitle: String, text: String, in projectID: UUID, hub: MCPHub) throws {
+    func updateWrittenDocument(_ docID: UUID, title rawTitle: String, text: String, in projectID: UUID) throws {
         guard let project = project(projectID),
               let doc = project.documents.first(where: { $0.id == docID }), doc.isWritten else { return }
         guard !isRunning(docID) else { throw StoreError.message("분석 중에는 고칠 수 없습니다. 끝난 뒤 다시 시도하세요.") }
@@ -896,24 +894,24 @@ final class ProjectStore: ObservableObject {
         if !old.isEmpty { write(old, to: folder, file: DocumentItem.previousSourceFile) }
         write(body + "\n", to: folder, file: DocumentItem.sourceFile)
         if plans(using: docID, in: projectID).isEmpty {
-            reanalyze(docID, in: projectID, hub: hub)
+            reanalyze(docID, in: projectID)
         } else {
-            documentSourceChanged(docID, in: projectID, hub: hub)
+            documentSourceChanged(docID, in: projectID)
         }
     }
 
-    func refetch(_ docID: UUID, in projectID: UUID, hub: MCPHub) {
+    func refetch(_ docID: UUID, in projectID: UUID) {
         guard project(projectID)?.documents.first(where: { $0.id == docID })?.isWritten != true else {
-            reanalyze(docID, in: projectID, hub: hub)
+            reanalyze(docID, in: projectID)
             return
         }
         // 원문을 새로 받으므로 이 문서를 쓴 계획은 분석이 끝난 뒤 다시 만든다
         if !plans(using: docID, in: projectID).isEmpty { pendingPlanRegen[projectID, default: []].insert(docID) }
-        process(docID: docID, projectID: projectID, hub: hub, fetch: true)
+        process(docID: docID, projectID: projectID, fetch: true)
     }
 
-    func reanalyze(_ docID: UUID, in projectID: UUID, hub: MCPHub) {
-        process(docID: docID, projectID: projectID, hub: hub, fetch: false)
+    func reanalyze(_ docID: UUID, in projectID: UUID) {
+        process(docID: docID, projectID: projectID, fetch: false)
     }
 
     func cancel(_ docID: UUID) { tasks[docID]?.cancel() }
@@ -949,7 +947,7 @@ final class ProjectStore: ObservableObject {
     }
 
     /// 분석 결과에 대해 이어서 질문한다.
-    func ask(_ question: String, doc docID: UUID, in projectID: UUID, hub: MCPHub) {
+    func ask(_ question: String, doc docID: UUID, in projectID: UUID) {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, tasks[docID] == nil,
               let doc = project(projectID)?.documents.first(where: { $0.id == docID }) else { return }
@@ -963,7 +961,7 @@ final class ProjectStore: ObservableObject {
         progress[docID] = "Claude 에게 질문하는 중…"
         tasks[docID] = Task { [weak self] in
             let outcome = await ClaudeRunner.run(prompt: q, conversation: conversation, cwd: cwd,
-                                                 hub: hub, persist: true, useMCP: true, stage: .analysis) { [weak self] in
+                                                 persist: true, useMCP: true, stage: .analysis) { [weak self] in
                 self?.progress[docID] = $0
             }
             guard let self else { return }
@@ -971,7 +969,6 @@ final class ProjectStore: ObservableObject {
                 switch outcome.result {
                 case .success(let text):
                     d.conversation.messages.append(ChatMessage(role: .assistant, text: text, toolCalls: outcome.toolCalls))
-                    d.conversation.apiMessages = outcome.apiMessages
                     d.conversation.cliSessionID = outcome.sessionID ?? d.conversation.cliSessionID
                     d.conversation.codexSessionID = outcome.codexSessionID ?? d.conversation.codexSessionID
                 case .failure(let message):
@@ -989,22 +986,22 @@ final class ProjectStore: ObservableObject {
 
     // MARK: - 처리 파이프라인
 
-    private func process(docID: UUID, projectID: UUID, hub: MCPHub, fetch: Bool) {
+    private func process(docID: UUID, projectID: UUID, fetch: Bool) {
         guard tasks[docID] == nil else { return }
         tasks[docID] = Task { [weak self] in
             guard let self else { return }
             if fetch {
-                guard await self.fetch(docID, projectID, hub) else {
+                guard await self.fetch(docID, projectID) else {
                     self.finishTask(docID)
-                    self.advanceAutoBatches(hub: hub)
-                    self.regeneratePlansIfReady(hub: hub)
+                    self.advanceAutoBatches()
+                    self.regeneratePlansIfReady()
                     return
                 }
             }
-            await self.analyze(docID, projectID, hub)
+            await self.analyze(docID, projectID)
             self.finishTask(docID)
-            self.advanceAutoBatches(hub: hub)
-            self.regeneratePlansIfReady(hub: hub)
+            self.advanceAutoBatches()
+            self.regeneratePlansIfReady()
         }
     }
 
@@ -1015,8 +1012,8 @@ final class ProjectStore: ObservableObject {
     }
 
     /// 1단계: 문서를 가져와 원문.md 로 저장한다.
-    /// 순서: Dooray API 직접 호출 → mcp.json 의 documentRules → Claude 가 MCP 도구로 조회
-    private func fetch(_ docID: UUID, _ projectID: UUID, _ hub: MCPHub) async -> Bool {
+    /// 순서: Dooray API 직접 호출 → Claude 가 Claude Code 에 등록된 MCP 서버 도구로 조회
+    private func fetch(_ docID: UUID, _ projectID: UUID) async -> Bool {
         guard let project = project(projectID),
               let doc = project.documents.first(where: { $0.id == docID }) else { return false }
         setStatus(projectID, docID, .fetching)
@@ -1040,19 +1037,17 @@ final class ProjectStore: ObservableObject {
         }
 
         progress[docID] = "MCP 로 문서를 가져오는 중…"
-        if hub.connectedServers.isEmpty {
-            fail(projectID, docID, "Dooray 위키/업무 URL 이 아니고, 연결된 MCP 서버도 없어 문서를 가져올 수 없습니다.")
+        if ClaudeMCPServers.userScoped().isEmpty {
+            fail(projectID, docID, """
+                Dooray 위키/업무 URL 이 아니고, Claude Code 에 등록된 MCP 서버도 없어 문서를 가져올 수 없습니다.
+                터미널에서 `claude mcp add --scope user <이름> …` 으로 서버를 등록하세요.
+                """)
             return false
         }
 
-        // 규칙이 있으면 앱이 도구를 직접 호출한다 (Claude 를 거치지 않음).
-        if let match = hub.rule(for: doc.url) {
-            return await fetchDirect(doc, project, rule: match.rule, arguments: match.arguments, hub: hub)
-        }
-
-        // 규칙이 없으면 Claude 가 알맞은 도구를 골라 조회한다.
+        // Claude 가 알맞은 MCP 도구를 골라 조회한다.
         let prompt = """
-        아래 Dooray 문서를 MCP 도구로 조회하세요.
+        아래 문서를 MCP 도구로 조회하세요.
         URL: \(doc.url)
 
         - 이 문서의 제목과 본문 전체를 가져오는 도구를 호출하세요. 필요하면 URL 에서 ID 를 추출해 사용하세요.
@@ -1060,7 +1055,7 @@ final class ProjectStore: ObservableObject {
         - 조회가 끝나면 다른 설명 없이 첫 줄에 문서 제목만 쓰세요. 조회에 실패했다면 첫 줄에 "실패:" 와 이유를 쓰세요.
         """
         let outcome = await ClaudeRunner.run(prompt: prompt, conversation: nil, cwd: folderURL(of: doc, in: project),
-                                             hub: hub, persist: false, useMCP: true) { [weak self] in
+                                             persist: false, useMCP: true) { [weak self] in
             self?.progress[docID] = $0
         }
 
@@ -1084,35 +1079,6 @@ final class ProjectStore: ObservableObject {
         return true
     }
 
-    /// 규칙에 따라 MCP 도구를 직접 호출해 원문을 가져온다.
-    private func fetchDirect(_ doc: DocumentItem, _ project: Project, rule: DocumentRule,
-                             arguments: [String: String], hub: MCPHub) async -> Bool {
-        guard let server = hub.server(named: rule.server), server.status == .connected else {
-            fail(project.id, doc.id, "'\(rule.server)' 서버가 연결되어 있지 않습니다.")
-            return false
-        }
-        guard let tool = server.tools.first(where: { $0.name == rule.tool }) else {
-            fail(project.id, doc.id, "'\(rule.server)' 서버에 '\(rule.tool)' 도구가 없습니다. mcp.json 의 documentRules 를 확인하세요.")
-            return false
-        }
-        progress[doc.id] = "\(rule.server) › \(rule.tool) 호출 중…"
-        let args = Self.typedArguments(arguments, schema: tool.inputSchema)
-        do {
-            let r = try await server.callTool(name: rule.tool, arguments: args)
-            if r.isError {
-                fail(project.id, doc.id, "\(rule.tool) 오류: \(r.text.prefix(300))")
-                return false
-            }
-            let title = Self.extractTitle(from: r.text) ?? doc.url
-            let record = ToolCallRecord(server: rule.server, tool: rule.tool, isError: false)
-            saveSource(doc, project, title: title, outputs: [(record, r.text)])
-            return true
-        } catch {
-            fail(project.id, doc.id, "\(rule.tool) 호출 실패: \(error.localizedDescription)")
-            return false
-        }
-    }
-
     private func saveSource(_ doc: DocumentItem, _ project: Project, title: String,
                             outputs: [(record: ToolCallRecord, text: String)]) {
         let now = Date().koShort
@@ -1128,44 +1094,8 @@ final class ProjectStore: ObservableObject {
         }
     }
 
-    /// 도구 inputSchema 의 타입에 맞게 문자열 인자를 숫자/불리언으로 바꾼다.
-    static func typedArguments(_ args: [String: String], schema: Value) -> [String: Value] {
-        let props = schema.objectValue?["properties"]?.objectValue ?? [:]
-        var result: [String: Value] = [:]
-        for (key, raw) in args {
-            switch props[key]?.objectValue?["type"]?.stringValue {
-            case "integer": result[key] = Int(raw).map(Value.int) ?? .string(raw)
-            case "number": result[key] = Double(raw).map(Value.double) ?? .string(raw)
-            case "boolean": result[key] = .bool(raw == "true")
-            default: result[key] = .string(raw)
-            }
-        }
-        return result
-    }
-
-    /// 도구 결과(JSON 이면)에서 제목을 찾는다. Dooray 는 보통 `subject`.
-    static func extractTitle(from text: String) -> String? {
-        guard let data = text.data(using: .utf8),
-              let value = try? JSONDecoder().decode(Value.self, from: data) else {
-            return text.split(separator: "\n").first.map { String($0).replacingOccurrences(of: "#", with: "").trimmingCharacters(in: .whitespaces) }
-        }
-        func search(_ v: Value, depth: Int) -> String? {
-            guard depth < 4 else { return nil }
-            if let obj = v.objectValue {
-                for key in ["subject", "title", "name"] {
-                    if let s = obj[key]?.stringValue, !s.isEmpty { return s }
-                }
-                for key in ["result", "page", "post", "data", "content"] {
-                    if let inner = obj[key], let s = search(inner, depth: depth + 1) { return s }
-                }
-            }
-            return nil
-        }
-        return search(value, depth: 0)
-    }
-
     /// 2단계: 원문.md 를 Claude 에게 보내 분석하고 분석.md 로 저장한다. (대화는 새로 시작)
-    private func analyze(_ docID: UUID, _ projectID: UUID, _ hub: MCPHub) async {
+    private func analyze(_ docID: UUID, _ projectID: UUID) async {
         guard let project = project(projectID),
               let doc = project.documents.first(where: { $0.id == docID }) else { return }
         guard let source = sourceText(of: doc, in: project) else {
@@ -1176,7 +1106,7 @@ final class ProjectStore: ObservableObject {
         progress[docID] = "\(AIStage.analysis.provider.label) 가 문서를 분석하는 중…"
 
         let prompt = """
-        다음은 \(doc.isWritten ? "사용자가 직접 작성한 문서" : "MCP 로 가져온 Dooray 문서 원문")입니다. 이 문서를 분석해 주세요.
+        다음은 \(doc.isWritten ? "사용자가 직접 작성한 문서" : "가져온 문서 원문")입니다. 이 문서를 분석해 주세요.
 
         다음 순서로 정리하세요.
         1. 핵심 요약 (3~5줄)
@@ -1189,7 +1119,7 @@ final class ProjectStore: ObservableObject {
         </document>
         """
         let outcome = await ClaudeRunner.run(prompt: prompt, conversation: nil, cwd: folderURL(of: doc, in: project),
-                                             hub: hub, persist: true, useMCP: false, stage: .analysis) { [weak self] in
+                                             persist: true, useMCP: false, stage: .analysis) { [weak self] in
             self?.progress[docID] = $0
         }
 
@@ -1199,7 +1129,6 @@ final class ProjectStore: ObservableObject {
             switch outcome.result {
             case .success(let text):
                 conversation.messages.append(ChatMessage(role: .assistant, text: text, toolCalls: outcome.toolCalls))
-                conversation.apiMessages = outcome.apiMessages
                 conversation.cliSessionID = outcome.sessionID
                 conversation.codexSessionID = outcome.codexSessionID
                 d.status = .done

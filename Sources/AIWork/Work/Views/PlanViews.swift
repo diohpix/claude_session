@@ -4,7 +4,6 @@ import SwiftUI
 /// "계획 생성" 시트: 관련 문서를 고르고 (선택) 요청 사항을 적어 계획 세션을 만든다.
 struct StartPlanSheet: View {
     @EnvironmentObject private var store: ProjectStore
-    @EnvironmentObject private var hub: MCPHub
     @Environment(\.dismiss) private var dismiss
     let projectID: UUID
     var initialDocumentIDs: Set<UUID>?
@@ -120,10 +119,6 @@ struct StartPlanSheet: View {
                     .lineLimit(1)
                 }
             }
-            if ClaudeRunner.backend == .api {
-                Text("Anthropic API 방식에서는 코드를 읽지 못합니다 (Claude Code CLI 방식에서만 가능).")
-                    .font(.caption).foregroundStyle(.orange)
-            }
         }
     }
 
@@ -134,7 +129,7 @@ struct StartPlanSheet: View {
         let dirs = project.workDirectories.filter { selectedDirs.contains($0.path) }
         do {
             let id = try store.startPlan(documentIDs: ids, workDirectories: dirs, request: request,
-                                         in: projectID, hub: hub, autoStartWork: startWorkAfter)
+                                         in: projectID, autoStartWork: startWorkAfter)
             onStart(id)
             dismiss()
         } catch {
@@ -201,7 +196,6 @@ struct PlanSessionRow: View {
 /// 계획 세션 상세: 계획/대화 + 이어서 질문 + 이 계획으로 작업 시작
 struct PlanDetailView: View {
     @EnvironmentObject private var store: ProjectStore
-    @EnvironmentObject private var hub: MCPHub
     let projectID: UUID
     let planID: UUID
     var onRemoved: () -> Void
@@ -342,7 +336,7 @@ struct PlanDetailView: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
             Button {
-                store.askPlan(question, plan: plan.id, in: project.id, hub: hub)
+                store.askPlan(question, plan: plan.id, in: project.id)
                 question = ""
             } label: {
                 Image(systemName: "arrow.up.circle.fill").font(.title2)

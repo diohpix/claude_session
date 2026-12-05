@@ -61,9 +61,9 @@ struct DoorayStatusItem: View {
             Text(hasToken ? "토큰 있음" : "토큰 없음").foregroundStyle(.secondary)
         }
         .help(hasToken ? "Dooray API 를 직접 호출합니다. 클릭: 설정 열기" : "클릭해서 설정에서 Dooray API 토큰을 입력하세요.")
-        .onAppear { hasToken = Placeholder.lookup(DoorayClient.tokenName) != nil }
+        .onAppear { hasToken = Secrets.lookup(DoorayClient.tokenName) != nil }
         .onReceive(NotificationCenter.default.publisher(for: .secretsChanged)) { _ in
-            hasToken = Placeholder.lookup(DoorayClient.tokenName) != nil
+            hasToken = Secrets.lookup(DoorayClient.tokenName) != nil
         }
     }
 }

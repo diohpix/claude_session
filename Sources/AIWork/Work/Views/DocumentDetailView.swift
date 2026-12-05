@@ -3,7 +3,6 @@ import SwiftUI
 
 struct DocumentDetailView: View {
     @EnvironmentObject private var store: ProjectStore
-    @EnvironmentObject private var hub: MCPHub
     let projectID: UUID?
     let docID: UUID?
 
@@ -79,15 +78,15 @@ struct DocumentDetailView: View {
                         if !doc.isWritten {
                         Button("갱신 (변경 확인)") {
                             Task {
-                                let r = await store.checkUpdate(doc.id, in: project.id, hub: hub)
+                                let r = await store.checkUpdate(doc.id, in: project.id)
                                 let used = (project.planSessions ?? []).contains { $0.documentIDs.contains(doc.id) }
                                 checkMessage = DocumentListView.singleReportText(r, title: doc.title, usedInPlan: used)
                             }
                         }
                         .disabled(DoorayReference.parse(doc.url) == nil || store.isChecking(doc.id))
-                        Button("원문 다시 가져오기") { store.refetch(doc.id, in: project.id, hub: hub) }
+                        Button("원문 다시 가져오기") { store.refetch(doc.id, in: project.id) }
                         }
-                        Button("다시 분석") { store.reanalyze(doc.id, in: project.id, hub: hub) }
+                        Button("다시 분석") { store.reanalyze(doc.id, in: project.id) }
                     } label: { Image(systemName: "arrow.clockwise") }
                         .menuIndicator(.hidden)
                         .fixedSize()
@@ -166,7 +165,7 @@ struct DocumentDetailView: View {
             if FileManager.default.fileExists(atPath: previous.path) {
                 Button("이전 원문") { NSWorkspace.shared.open(previous) }
             }
-            Button("다시 분석") { store.reanalyze(doc.id, in: project.id, hub: hub) }
+            Button("다시 분석") { store.reanalyze(doc.id, in: project.id) }
                 .buttonStyle(.borderedProminent)
                 .disabled(store.isRunning(doc.id))
         }
@@ -215,7 +214,7 @@ struct DocumentDetailView: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
             Button {
-                store.ask(question, doc: doc.id, in: project.id, hub: hub)
+                store.ask(question, doc: doc.id, in: project.id)
                 question = ""
             } label: {
                 Image(systemName: "arrow.up.circle.fill").font(.title2)
@@ -299,7 +298,7 @@ struct DocumentDetailView: View {
 
     private func saveEdit(_ doc: DocumentItem, _ project: Project) {
         do {
-            try store.updateWrittenDocument(doc.id, title: draftTitle, text: draftText, in: project.id, hub: hub)
+            try store.updateWrittenDocument(doc.id, title: draftTitle, text: draftText, in: project.id)
             editingDocID = nil
             tab = .analysis
         } catch {

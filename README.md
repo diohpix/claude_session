@@ -24,7 +24,7 @@ Claude Code와 Codex CLI로 하는 작업을 한 창에서 보고 이어 가는 
 
 - 프로젝트 폴더 기본값은 `~/Documents/AI Work` 입니다. MyDog 프로젝트를 그대로 쓰려면 설정 → 작업에서 프로젝트 폴더를 `~/Documents/MyDog` 로 바꿉니다. 두 앱을 같은 폴더로 동시에 켜 두지 마세요 (둘 다 `project.json` 을 씁니다).
 - 완료 신호 포트(기본 8766)도 MyDog와 같습니다. MyDog를 켜 둔 채로는 AI Work가 포트를 열지 못합니다. `--completion-check` 를 붙여 실행하면 포트를 열 수 있는지 출력합니다.
-- `mcp.json` 은 `~/Library/Application Support/AIWork/mcp.json` 을 읽고, 없으면 MyDog 의 것을 읽습니다. Dooray 토큰은 MyDog와 같은 Keychain 항목을 씁니다 (처음 읽을 때 접근 허용을 물을 수 있습니다).
+- 앱은 MCP 를 직접 연결하지 않습니다. Dooray 가 아닌 URL 문서를 가져오거나 문서에 이어서 질문할 때만 `claude -p` 가 Claude Code 에 사용자 범위로 등록된 MCP 서버(`claude mcp add --scope user …`, `~/.claude.json`)를 쓰게 허용합니다. Dooray 토큰은 MyDog와 같은 Keychain 항목을 씁니다 (처음 읽을 때 접근 허용을 물을 수 있습니다).
 - MyDog의 자세한 동작(계획 · 자동 진행 · 작업 세션 · 리뷰 루프 · 직접 작성 문서)은 MyDog README를 참고하세요. 아직 "프로젝트당 계획 하나" 규칙이 그대로입니다 (작업을 여러 개 두는 것은 다음 단계).
 
 아래는 AI Sessions에서 이어받은 기능 설명입니다.
@@ -76,7 +76,7 @@ swift run AIWork --dump
 
 ## 설정
 
-메뉴의 설정(`⌘,`)은 일반(알림 · 터미널 · 프로젝트 폴더) · 작업(터미널 숨기기 · 완료 신호 · 코드 리뷰 루프) · AI(단계별 AI · Claude · Codex) · 연결(Dooray · MCP) 네 탭입니다. 세션을 이어 열 때 쓰는 터미널과 작업 세션을 시작하는 터미널은 일반 탭에서 따로 고릅니다.
+메뉴의 설정(`⌘,`)은 일반(알림 · 터미널 · 프로젝트 폴더) · 작업(터미널 숨기기 · 완료 신호 · 코드 리뷰 루프) · AI(단계별 AI · Claude · Codex) · 연결(Dooray · Claude Code 에 등록된 MCP 서버 목록) 네 탭입니다. 세션을 이어 열 때 쓰는 터미널과 작업 세션을 시작하는 터미널은 일반 탭에서 따로 고릅니다.
 
 | 터미널 | 비고 |
 | --- | --- |
@@ -114,4 +114,4 @@ Sources/AIWork/
 Sources/AIWork/Work/        MyDog 에서 옮겨 온 프로젝트·문서·계획·작업 세션·리뷰
 ```
 
-외부 의존성: MCP swift-sdk (mcp.json 의 문서 규칙, Anthropic API 방식 분석).
+외부 의존성 없음 (Claude 는 `claude -p`, Codex 는 `codex exec` 로 호출).
