@@ -98,6 +98,8 @@ struct ContentView: View {
         .onChange(of: filter) {
             docID = nil; workSessionID = nil; planID = nil; changeSelection = nil; looseSession = nil
             savedFilter = filter.flatMap(Self.encode)
+            // 기타 폴더의 세션 수는 모든 도구 기준이라, 도구 필터가 걸려 있으면 목록이 비어 보일 수 있다
+            if case .folder = filter { source = nil }
             if let pending = pendingResult {
                 pendingResult = nil
                 changeSelection = .result(session: pending)
