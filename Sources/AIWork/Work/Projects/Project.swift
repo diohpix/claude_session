@@ -22,6 +22,8 @@ struct Project: Codable, Identifiable {
     var planSessions: [PlanSession]?
     /// 자동 진행: 문서를 추가하면 분석 → 계획 → 작업 시작 → 완료 후 종료까지 이어서 진행
     var autoRun: Bool?
+    /// 리뷰까지 끝나 보관한 작업 (최근 것이 앞). 목록에서 빠지고 "지난 문서"에서 본다.
+    var archive: [ArchivedWork]?
 
     var workDirectories: [URL] {
         (workDirectoryPaths ?? []).map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -30,7 +32,7 @@ struct Project: Codable, Identifiable {
     /// 저장하지 않음 (불러올 때 디렉터리 위치로 채움)
     var directory: URL = URL(fileURLWithPath: "/")
 
-    enum CodingKeys: String, CodingKey { case id, name, createdAt, documents, workDirectoryPaths, workSessions, planSessions, autoRun }
+    enum CodingKeys: String, CodingKey { case id, name, createdAt, documents, workDirectoryPaths, workSessions, planSessions, autoRun, archive }
 
     static let fileName = "project.json"
 }
@@ -228,4 +230,23 @@ struct PlanSession: Codable, Identifiable {
     static let directoryName = "계획"
     static let planFile = "계획.md"
     static let conversationFile = "대화.md"
+}
+
+/// 보관한 작업 한 건: 작업 세션과 그 계획, 그때 쓴 문서의 사본.
+/// 파일(문서 폴더·계획/·작업기록/)은 옮기지 않으므로 원문·리뷰 파일은 그 자리에서 읽는다.
+struct ArchivedWork: Codable, Identifiable {
+    var id = UUID()
+    var archivedAt = Date()
+    var session: WorkSession
+    var plan: PlanSession?
+    var documents: [DocumentItem]
+
+    var title: String { session.title }
+
+    func matches(_ query: String) -> Bool {
+        guard !query.isEmpty else { return true }
+        return session.title.localizedCaseInsensitiveContains(query)
+            || (plan?.title.localizedCaseInsensitiveContains(query) ?? false)
+            || documents.contains { $0.matches(query) }
+    }
 }

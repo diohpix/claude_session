@@ -15,8 +15,12 @@ struct SessionListView: View {
             } else {
                 List(sessions, selection: $selection) { session in
                     SessionRow(session: session, live: store.live[session.sessionId])
+                        // 목록은 한 번 잰 행 높이를 다시 재지 않으므로, 줄 구성이 바뀌면 행을 새로 만든다
+                        .id(SessionRow.layoutKey(session, live: store.live[session.sessionId]))
                 }
                 .listStyle(.inset)
+                // 막 생긴 행이 한 줄 높이로 잡혀 폴더·브랜치 줄이 잘리지 않도록 두 줄 높이를 보장한다
+                .environment(\.defaultMinListRowHeight, 44)
                 .contextMenu(forSelectionType: SessionSummary.ID.self) { ids in
                     let picked = sessions.filter { ids.contains($0.id) }
                     if picked.count == 1, let session = picked.first {
@@ -42,6 +46,12 @@ struct SessionListView: View {
 private struct SessionRow: View {
     let session: SessionSummary
     let live: LiveSession?
+
+    /// 행 높이에 영향을 주는 구성 (부제 유무, 브랜치 유무, 열림 여부)
+    static func layoutKey(_ session: SessionSummary, live: LiveSession?) -> String {
+        let hasPrompt = session.title != nil && session.firstPrompt != nil && session.firstPrompt != session.title
+        return "\(session.id)|\(hasPrompt)|\(session.gitBranch != nil)|\(live != nil)"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {

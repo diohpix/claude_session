@@ -223,11 +223,7 @@ enum WorkLauncher {
 
     /// 현재 git 브랜치 (.git/HEAD 를 직접 읽음)
     static func gitBranch(of directory: URL) -> String? {
-        let head = directory.appendingPathComponent(".git/HEAD")
-        guard let text = try? String(contentsOf: head, encoding: .utf8) else { return nil }
-        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if line.hasPrefix("ref: refs/heads/") { return String(line.dropFirst("ref: refs/heads/".count)) }
-        return String(line.prefix(7))
+        Git.branchFromHEAD(directory)
     }
 
     /// zsh 작은따옴표 인용

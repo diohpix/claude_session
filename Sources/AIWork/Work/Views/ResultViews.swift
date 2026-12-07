@@ -49,6 +49,8 @@ struct ResultDetailView: View {
     @State private var loadError: String?
     @State private var showCommit = false
     @State private var resultText: String?
+    @State private var confirmArchive = false
+    @State private var archiveError: String?
 
     private var outcome: WorkSession.Outcome {
         session.outcome(reviewing: store.isReviewing(session.id), awaitingReply: monitor.awaitingReply.contains(session.id))
@@ -93,6 +95,25 @@ struct ResultDetailView: View {
         .sheet(isPresented: $showCommit) {
             CommitSheet(session: session) { resultText = $0 }
         }
+        .confirmationDialog("이 작업을 보관할까요?", isPresented: $confirmArchive) {
+            Button("보관") { archive() }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("\(session.title)\n\n작업 세션과 그 계획·문서를 목록에서 빼서 '지난 문서'로 옮깁니다. 진행 중인 다른 작업이 쓰는 계획·문서는 목록에 남습니다. 파일은 지우지 않습니다.")
+        }
+        .alert("보관하지 못했습니다", isPresented: Binding(get: { archiveError != nil }, set: { if !$0 { archiveError = nil } })) {
+            Button("확인") { archiveError = nil }
+        } message: { Text(archiveError ?? "") }
+    }
+
+    private func archive() {
+        guard let projectID = store.projectID(ofWorkSession: session.id) else { return }
+        do {
+            try store.archiveWork(session.id, in: projectID)
+            changeSelection = nil
+        } catch {
+            archiveError = error.localizedDescription
+        }
     }
 
     private var header: some View {
@@ -112,6 +133,10 @@ struct ResultDetailView: View {
                 Button("푸시", systemImage: "arrow.up.circle") { push() }
                     .disabled(busy || session.commitRef == nil || session.pushedAt != nil)
                     .help(session.pushedAt != nil ? "이미 푸시했습니다" : "현재 브랜치를 git push")
+                Button("보관…", systemImage: "archivebox") { confirmArchive = true }
+                    .disabled(!store.canArchive(session))
+                    .help(store.canArchive(session) ? "작업과 그 계획·문서를 '지난 문서'로 옮깁니다"
+                                                    : "리뷰를 통과했거나 커밋한 작업만 보관할 수 있습니다")
             }
             .buttonStyle(.bordered)
             HStack(spacing: 12) {

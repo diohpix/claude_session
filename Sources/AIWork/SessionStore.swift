@@ -177,6 +177,10 @@ enum Scanner {
     static func merge(_ summaries: [String: SessionSummary], live: [String: LiveSession]) -> [SessionSummary] {
         var list = Array(summaries.values)
         let known = Set(list.map(\.sessionId))
+        // 막 연 세션은 기록에 브랜치가 아직 없으므로 작업 폴더의 HEAD 에서 읽어 채운다.
+        for i in list.indices where list[i].gitBranch == nil && live[list[i].sessionId] != nil {
+            if let cwd = list[i].cwd { list[i].gitBranch = Git.branchFromHEAD(URL(fileURLWithPath: cwd)) }
+        }
         for (sid, l) in live where !known.contains(sid) && l.source == .claude {
             // 아직 한 번도 대화하지 않아 기록 파일이 없는 열린 세션.
             list.append(SessionSummary(
@@ -186,6 +190,7 @@ enum Scanner {
                 projectDir: projectKey(forPath: l.cwd),
                 cwd: l.cwd.isEmpty ? nil : l.cwd,
                 title: l.name.isEmpty ? nil : l.name,
+                gitBranch: l.cwd.isEmpty ? nil : Git.branchFromHEAD(URL(fileURLWithPath: l.cwd)),
                 startedAt: l.startedAt,
                 modifiedAt: l.startedAt ?? Date(),
                 size: 0

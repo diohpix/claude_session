@@ -28,27 +28,46 @@ enum TerminalLauncher {
     /// 세션을 tterm에서 창 없이(detach) 이어 연다. 보려면 tterm에서 다시 붙이거나 "터미널로 이동"을 누른다.
     static func resumeDetached(_ session: SessionSummary) throws {
         let (cwd, command) = try resumeTarget(session)
-        let script = try writeResumeScript(session, cwd: cwd, command: command)
+        try checkDirectory(cwd)
+        let script = try writeScript(command, at: cwd, name: resumeScriptName(session))
         guard TtermControl.open(path: script.path, detached: true) else {
             throw LaunchError(message: "tterm에 detach로 열기를 요청하지 못했습니다. tterm이 실행 중인지 확인하세요.")
         }
+    }
+
+    /// 세션의 작업 폴더에서 `claude --resume <id>` (Codex는 `codex resume <id>`) 를 새 터미널 창으로 실행한다.
+    static func resume(_ session: SessionSummary, in app: TerminalApp) throws {
+        let (cwd, command) = try resumeTarget(session)
+        try launch(command, at: cwd, in: app, scriptName: resumeScriptName(session))
+    }
+
+    /// 폴더에서 새 세션(`claude` / `codex`)을 새 터미널 창으로 시작한다.
+    static func startNewSession(_ source: SessionSource, at cwd: String, in app: TerminalApp) throws {
+        try launch(source.newInvocation, at: cwd, in: app, scriptName: "new-\(UUID().uuidString)")
     }
 
     private static func resumeTarget(_ session: SessionSummary) throws -> (cwd: String, command: String) {
         guard let cwd = session.cwd else {
             throw LaunchError(message: "이 세션의 작업 폴더를 알 수 없습니다.")
         }
+        return (cwd, session.source.resumeInvocation(sessionId: session.sessionId))
+    }
+
+    private static func resumeScriptName(_ session: SessionSummary) -> String {
+        "resume-\(projectKey(forPath: session.sessionId))"
+    }
+
+    private static func checkDirectory(_ cwd: String) throws {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: cwd, isDirectory: &isDir), isDir.boolValue else {
             throw LaunchError(message: "작업 폴더가 더 이상 존재하지 않습니다.\n\(cwd)")
         }
-        return (cwd, session.source.resumeInvocation(sessionId: session.sessionId))
     }
 
-    private static func writeResumeScript(_ session: SessionSummary, cwd: String, command: String) throws -> URL {
+    private static func writeScript(_ command: String, at cwd: String, name: String) throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("AIWork", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let script = dir.appendingPathComponent("resume-\(projectKey(forPath: session.sessionId)).command")
+        let script = dir.appendingPathComponent("\(name).command")
         // 로그인+대화형 셸로 실행해 사용자의 PATH 설정(.zshrc 등)이 적용되게 한다.
         let body = "#!/bin/zsh\ncd \(shellQuote(cwd)) || exit 1\nexec /bin/zsh -ilc \(shellQuote(command))\n"
         try body.write(to: script, atomically: true, encoding: .utf8)
@@ -56,14 +75,13 @@ enum TerminalLauncher {
         return script
     }
 
-    /// 세션의 작업 폴더에서 `claude --resume <id>` (Codex는 `codex resume <id>`) 를 새 터미널 창으로 실행한다.
-    static func resume(_ session: SessionSummary, in app: TerminalApp) throws {
-        let (cwd, command) = try resumeTarget(session)
+    private static func launch(_ command: String, at cwd: String, in app: TerminalApp, scriptName: String) throws {
+        try checkDirectory(cwd)
 
         switch app {
         case .tterm, .terminal:
             // 두 앱 모두 `.command` 스크립트를 열면 새 창에서 실행한다.
-            let script = try writeResumeScript(session, cwd: cwd, command: command)
+            let script = try writeScript(command, at: cwd, name: scriptName)
             try run("/usr/bin/open", ["-a", app == .tterm ? "tterm" : "Terminal", script.path])
 
         case .alacritty:

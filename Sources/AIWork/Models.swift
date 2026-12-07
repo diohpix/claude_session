@@ -12,6 +12,9 @@ enum SessionSource: String, Hashable, CaseIterable {
         }
     }
 
+    /// 새 세션을 시작하는 명령 (작업 폴더에서 실행).
+    var newInvocation: String { rawValue }
+
     /// 세션을 다시 여는 명령 (작업 폴더에서 실행).
     func resumeInvocation(sessionId: String) -> String {
         switch self {

@@ -19,6 +19,7 @@ struct ContentView: View {
     @State private var planID: UUID?
     @State private var changeSelection: ChangeSelection?
     @State private var looseSession: SessionSummary.ID?
+    @State private var archiveSelection: ArchiveSelection?
     /// 프로젝트를 바꾼 뒤 고를 결과 단계 (알림을 눌러 다른 화면에서 왔을 때)
     @State private var pendingResult: String?
 
@@ -44,6 +45,12 @@ struct ContentView: View {
         }
     }
 
+    /// 기타 폴더를 보고 있으면 그 폴더의 작업 경로
+    private var currentFolderPath: String? {
+        guard case .folder(let dir) = filter else { return nil }
+        return store.sessions.first { $0.projectDir == dir && $0.cwd != nil }?.cwd
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             splitView
@@ -62,10 +69,11 @@ struct ContentView: View {
                     DocumentListView(projectID: projectID, selection: $docID,
                                      selectedSession: $workSessionID, selectedPlan: $planID,
                                      changeSelection: $changeSelection, looseSession: $looseSession,
-                                     search: query)
+                                     archiveSelection: $archiveSelection, search: query)
                 } else {
                     SessionListView(sessions: filtered, selection: $selection)
                         .toolbar {
+                            NewSessionButton(source: source ?? .claude, folder: currentFolderPath)
                             Picker("도구", selection: $source) {
                                 Text("모든 도구").tag(SessionSource?.none)
                                 ForEach(SessionSource.allCases, id: \.self) { Text($0.title).tag(SessionSource?.some($0)) }
@@ -96,7 +104,7 @@ struct ContentView: View {
         }
         .navigationTitle("AI Work")
         .onChange(of: filter) {
-            docID = nil; workSessionID = nil; planID = nil; changeSelection = nil; looseSession = nil
+            docID = nil; workSessionID = nil; planID = nil; changeSelection = nil; looseSession = nil; archiveSelection = nil
             savedFilter = filter.flatMap(Self.encode)
             // 기타 폴더의 세션 수는 모든 도구 기준이라, 도구 필터가 걸려 있으면 목록이 비어 보일 수 있다
             if case .folder = filter { source = nil }
@@ -123,9 +131,9 @@ struct ContentView: View {
                 filter = .project(target)
             }
         }
-        .onChange(of: docID) { if docID != nil { workSessionID = nil; planID = nil; changeSelection = nil; looseSession = nil } }
-        .onChange(of: changeSelection) { if changeSelection != nil { docID = nil; planID = nil; looseSession = nil } }
-        .onChange(of: looseSession) { if looseSession != nil { docID = nil; workSessionID = nil; planID = nil; changeSelection = nil } }
+        .onChange(of: docID) { if docID != nil { archiveSelection = nil; workSessionID = nil; planID = nil; changeSelection = nil; looseSession = nil } }
+        .onChange(of: changeSelection) { if changeSelection != nil { archiveSelection = nil; docID = nil; planID = nil; looseSession = nil } }
+        .onChange(of: looseSession) { if looseSession != nil { archiveSelection = nil; docID = nil; workSessionID = nil; planID = nil; changeSelection = nil } }
         .onAppear {
             if let restored = savedFilter.flatMap(Self.decode) { filter = restored }
         }
@@ -149,7 +157,10 @@ struct ContentView: View {
     @ViewBuilder
     private func projectDetail(_ projectID: UUID) -> some View {
         let project = projects.project(projectID)
-        if let looseSession, let s = store.sessions.first(where: { $0.id == looseSession }) {
+        if let archiveSelection, let project,
+           let entry = project.archive?.first(where: { $0.id == archiveSelection.archiveID }) {
+            ArchiveDetailView(project: project, entry: entry, selection: $archiveSelection)
+        } else if let looseSession, let s = store.sessions.first(where: { $0.id == looseSession }) {
             TranscriptView(session: s)
                 .id(s.id)
         } else if let changeSelection, let project,
@@ -216,6 +227,71 @@ private struct MultiSelectionView: View {
                 store.pendingDelete = deletable
             }
             .disabled(deletable.isEmpty)
+        }
+    }
+}
+
+/// 세션 목록 툴바의 "새 세션" 버튼. 폴더를 고르면 설정된 터미널에서 `claude`(또는 `codex`)를 시작한다.
+/// 기타 폴더를 보고 있으면 누르자마자 그 폴더에서, 아니면 폴더를 묻는다. ▾ 메뉴에는 최근 작업 폴더가 나온다.
+private struct NewSessionButton: View {
+    @Environment(SessionStore.self) private var store
+    let source: SessionSource
+    let folder: String?
+    @AppStorage("terminal") private var terminal = TerminalApp.defaultApp.rawValue
+
+    /// 최근에 쓴 작업 폴더 (중복 제거, 존재하는 것만, 최대 10개)
+    private var recentFolders: [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for s in store.sessions.sorted(by: { $0.modifiedAt > $1.modifiedAt }) {
+            guard let cwd = s.cwd, seen.insert(cwd).inserted,
+                  FileManager.default.fileExists(atPath: cwd) else { continue }
+            result.append(cwd)
+            if result.count == 10 { break }
+        }
+        return result
+    }
+
+    var body: some View {
+        Menu {
+            if let folder {
+                Button("\((folder as NSString).lastPathComponent)에서 시작") { start(at: folder) }
+                Divider()
+            }
+            Section("최근 폴더") {
+                ForEach(recentFolders, id: \.self) { path in
+                    Button((path as NSString).lastPathComponent) { start(at: path) }
+                        .help(path)
+                }
+            }
+            Divider()
+            Button("폴더 선택…") { chooseFolder() }
+        } label: {
+            Label("새 세션", systemImage: "plus.bubble")
+        } primaryAction: {
+            if let folder { start(at: folder) } else { chooseFolder() }
+        }
+        .help(folder.map { "\(abbreviatePath($0))에서 새 \(source.title) 세션을 터미널로 시작 · ▾ 최근 폴더" }
+              ?? "폴더를 골라 새 \(source.title) 세션을 터미널로 시작 · ▾ 최근 폴더")
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "여기서 시작"
+        panel.message = "새 \(source.title) 세션을 시작할 폴더를 고르세요"
+        if let first = recentFolders.first { panel.directoryURL = URL(fileURLWithPath: first) }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        start(at: url.path)
+    }
+
+    private func start(at path: String) {
+        do {
+            try TerminalLauncher.startNewSession(source, at: path, in: TerminalApp(rawValue: terminal) ?? .defaultApp)
+        } catch {
+            store.errorMessage = error.localizedDescription
         }
     }
 }

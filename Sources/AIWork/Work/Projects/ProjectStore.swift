@@ -519,6 +519,45 @@ final class ProjectStore: ObservableObject {
         save(projectID)
     }
 
+    // MARK: - 보관
+
+    /// 리뷰까지 끝난 작업만 보관할 수 있다 (실행·리뷰 중이 아니고, 리뷰 통과·커밋·푸시, 또는 리뷰 없이 완료)
+    func canArchive(_ session: WorkSession) -> Bool {
+        guard !ClaudeSessionMonitor.isLive(session.id), !isReviewing(session.id) else { return false }
+        if session.commitRef != nil || session.pushedAt != nil { return true }
+        if let last = session.lastReview { return last.verdict == .pass }
+        return session.completedAt != nil
+    }
+
+    /// 작업 세션을 보관한다. 그 계획과 문서도 함께 보관하되, 남은 작업·계획이 쓰는 것은 목록에 남긴다 (보관본에는 사본).
+    func archiveWork(_ sessionID: String, in projectID: UUID) throws {
+        guard let p = projects.firstIndex(where: { $0.id == projectID }),
+              let session = projects[p].workSessions?.first(where: { $0.id == sessionID }) else {
+            throw StoreError.message("작업 세션을 찾을 수 없습니다.")
+        }
+        guard canArchive(session) else {
+            throw StoreError.message("리뷰를 통과했거나 커밋한 작업만 보관할 수 있습니다.")
+        }
+        let remainingSessions = (projects[p].workSessions ?? []).filter { $0.id != sessionID }
+        let plan = session.planID.flatMap { id in projects[p].planSessions?.first { $0.id == id } }
+        let keepPlan = plan.map { plan in remainingSessions.contains { $0.planID == plan.id } } ?? false
+        let remainingPlans = (projects[p].planSessions ?? []).filter { $0.id != plan?.id || keepPlan }
+
+        let docIDs = Set(session.documentIDs).union(plan?.documentIDs ?? [])
+        let docs = projects[p].documents.filter { docIDs.contains($0.id) }
+        let stillUsed = Set(remainingSessions.flatMap(\.documentIDs) + remainingPlans.flatMap(\.documentIDs))
+        if docs.contains(where: { isRunning($0.id) || isChecking($0.id) }) {
+            throw StoreError.message("처리 중인 문서가 있어 보관할 수 없습니다. 끝난 뒤 다시 시도하세요.")
+        }
+
+        let entry = ArchivedWork(session: session, plan: plan, documents: docs)
+        projects[p].archive = [entry] + (projects[p].archive ?? [])
+        projects[p].workSessions = remainingSessions.isEmpty ? nil : remainingSessions
+        if !keepPlan, let plan { cancel(plan.id); projects[p].planSessions?.removeAll { $0.id == plan.id } }
+        projects[p].documents.removeAll { docIDs.contains($0.id) && !stillUsed.contains($0.id) }
+        save(projectID)
+    }
+
     // MARK: - 계획 세션 (계획 생성)
 
     func planFolderURL(of plan: PlanSession, in project: Project) -> URL {

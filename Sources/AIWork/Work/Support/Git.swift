@@ -16,6 +16,36 @@ enum Git {
         var errorDescription: String? { message }
     }
 
+    /// 현재 브랜치를 HEAD 파일에서 바로 읽는다 (프로세스를 띄우지 않아 목록 갱신 때 써도 된다).
+    /// 하위 폴더면 위로 올라가며 저장소를 찾고, worktree 의 `.git` 파일도 따라간다.
+    /// 브랜치가 아니면 커밋 앞 7자리, 저장소가 아니면 nil.
+    static func branchFromHEAD(_ dir: URL) -> String? {
+        let fm = FileManager.default
+        var current = dir.standardizedFileURL
+        while true {
+            let dotGit = current.appendingPathComponent(".git")
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: dotGit.path, isDirectory: &isDir) {
+                var gitDir = dotGit
+                if !isDir.boolValue {
+                    // worktree·submodule: "gitdir: <경로>"
+                    guard let text = try? String(contentsOf: dotGit, encoding: .utf8),
+                          let line = text.split(separator: "\n").first, line.hasPrefix("gitdir: ") else { return nil }
+                    let path = String(line.dropFirst("gitdir: ".count)).trimmingCharacters(in: .whitespaces)
+                    gitDir = path.hasPrefix("/") ? URL(fileURLWithPath: path) : current.appendingPathComponent(path)
+                }
+                guard let head = try? String(contentsOf: gitDir.appendingPathComponent("HEAD"), encoding: .utf8)
+                else { return nil }
+                let line = head.trimmingCharacters(in: .whitespacesAndNewlines)
+                if line.hasPrefix("ref: refs/heads/") { return String(line.dropFirst("ref: refs/heads/".count)) }
+                return line.isEmpty ? nil : String(line.prefix(7))
+            }
+            let parent = current.deletingLastPathComponent()
+            if parent.path == current.path { return nil }
+            current = parent
+        }
+    }
+
     /// 현재 HEAD 커밋 (git 저장소가 아니거나 커밋이 없으면 nil)
     static func head(_ dir: URL) -> String? {
         guard let out = try? run(["rev-parse", "HEAD"], in: dir) else { return nil }

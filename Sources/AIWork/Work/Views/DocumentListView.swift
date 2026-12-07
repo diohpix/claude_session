@@ -10,6 +10,8 @@ struct DocumentListView: View {
     @Binding var changeSelection: ChangeSelection?
     /// 작업에 연결되지 않은 세션 (밖에서 띄운 세션) 중 고른 것
     @Binding var looseSession: SessionSummary.ID?
+    /// "지난 문서"에서 고른 항목
+    @Binding var archiveSelection: ArchiveSelection?
     let search: String
     @Environment(SessionStore.self) private var sessionStore
     @State private var showAdd = false
@@ -22,6 +24,10 @@ struct DocumentListView: View {
     @State private var expandedSessions: [String: Bool] = [:]
     /// 연결되지 않은 세션을 몇 개까지 보여 줄지
     @State private var looseLimit = 8
+    /// "지난 문서" (보관한 작업) 보기
+    @State private var showArchive = false
+    /// 보관 확인 대상
+    @State private var archiving: WorkSession?
     /// 카드 안 "변경된 파일" 펼침 (SessionPipelineSteps 와 같은 값)
     @AppStorage("pipeline.filesExpanded") private var filesExpanded = true
 
@@ -36,12 +42,25 @@ struct DocumentListView: View {
             if let project = store.project(projectID) {
                 list(project)
                     .navigationTitle(project.name)
-                    .navigationSubtitle("문서 \(project.documents.count)개 · 작업 디렉터리 \(project.workDirectories.count)개"
+                    .navigationSubtitle(showArchive
+                                        ? "지난 문서 · 보관한 작업 \((project.archive ?? []).count)개"
+                                        : "문서 \(project.documents.count)개 · 작업 디렉터리 \(project.workDirectories.count)개"
                                         + (store.autoBatches[project.id] != nil ? " · 자동 진행 중" : ""))
                     .toolbar {
                         ToolbarItem {
+                            archiveToggle(project)
+                        }
+                        ToolbarItem {
                             autoRunButton(project)
                         }
+                    }
+                    .onChange(of: projectID) { showArchive = false }
+                    .confirmationDialog("이 작업을 보관할까요?", isPresented: Binding(
+                        get: { archiving != nil }, set: { if !$0 { archiving = nil } }), presenting: archiving) { session in
+                        Button("보관") { archive(session, project) }
+                        Button("취소", role: .cancel) { archiving = nil }
+                    } message: { session in
+                        Text("\(session.title)\n\n작업 세션과 그 계획·문서를 목록에서 빼서 '지난 문서'로 옮깁니다. 진행 중인 다른 작업이 쓰는 계획·문서는 목록에 남습니다. 파일은 지우지 않습니다.")
                     }
                     .sheet(isPresented: $showAdd) {
                         AddDocumentSheet(projectID: project.id) { selection = $0 }
@@ -66,7 +85,64 @@ struct DocumentListView: View {
         }
     }
 
+    @ViewBuilder
     private func list(_ project: Project) -> some View {
+        if showArchive { archiveList(project) } else { activeList(project) }
+    }
+
+    /// 지난 문서: 보관한 작업마다 문서 · 계획 · 작업 대화 · 결과
+    private func archiveList(_ project: Project) -> some View {
+        let entries = (project.archive ?? []).filter { $0.matches(search) }
+        return List {
+            ZoneHeader(title: "지난 문서", subtitle: "리뷰까지 끝나 보관한 작업 — 문서와 AI 진행 결과", icon: "archivebox")
+            if entries.isEmpty {
+                Text(search.isEmpty ? "보관한 작업이 없습니다. 작업 세션의 메뉴나 결과 화면에서 '보관'을 누르면 여기로 옮겨집니다."
+                                    : "검색 결과가 없습니다.")
+                    .font(.caption).foregroundStyle(.secondary).padding(8)
+                    .panelRow()
+            }
+            ForEach(entries) { entry in
+                ArchivedWorkPanel(entry: entry, selection: Binding(
+                    get: { archiveSelection },
+                    set: { selectArchived($0) }))
+                    .panelRow()
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+    }
+
+    private func archiveToggle(_ project: Project) -> some View {
+        let count = (project.archive ?? []).count
+        return Toggle(isOn: Binding(get: { showArchive }, set: { on in
+            showArchive = on
+            if !on { archiveSelection = nil }
+        })) {
+            Label(count > 0 ? "지난 문서 \(count)" : "지난 문서", systemImage: "archivebox")
+                .labelStyle(.titleAndIcon)
+        }
+        .toggleStyle(.button)
+        .help(showArchive ? "현재 문서로 돌아가기" : "보관한 작업의 문서와 AI 진행 결과 보기")
+    }
+
+    private func selectArchived(_ item: ArchiveSelection?) {
+        selection = nil
+        selectedSession = nil
+        selectedPlan = nil
+        changeSelection = nil
+        looseSession = nil
+        archiveSelection = item
+    }
+
+    private func archive(_ session: WorkSession, _ project: Project) {
+        archiving = nil
+        if selectedSession == session.id { selectedSession = nil }
+        if changeSelection?.sessionID == session.id { changeSelection = nil }
+        do { try store.archiveWork(session.id, in: project.id) }
+        catch { alertMessage = error.localizedDescription }
+    }
+
+    private func activeList(_ project: Project) -> some View {
         let docs = project.documents.filter { $0.matches(search) }
         return List(selection: $selection) {
             ZoneHeader(title: "준비", subtitle: "직접 추가 — 소스코드 디렉터리와 Dooray 문서", icon: "tray.and.arrow.down")
@@ -441,6 +517,7 @@ struct DocumentListView: View {
     }
 
     private func selectLoose(_ id: SessionSummary.ID) {
+        archiveSelection = nil
         selection = nil
         selectedSession = nil
         selectedPlan = nil
@@ -449,6 +526,7 @@ struct DocumentListView: View {
     }
 
     private func selectDocument(_ id: UUID) {
+        archiveSelection = nil
         looseSession = nil
         selectedSession = nil
         selectedPlan = nil
@@ -457,6 +535,7 @@ struct DocumentListView: View {
     }
 
     private func selectPlan(_ id: UUID) {
+        archiveSelection = nil
         looseSession = nil
         selection = nil
         selectedSession = nil
@@ -483,6 +562,7 @@ struct DocumentListView: View {
     }
 
     private func selectSession(_ session: WorkSession) {
+        archiveSelection = nil
         looseSession = nil
         selection = nil
         selectedPlan = nil
@@ -529,6 +609,10 @@ struct DocumentListView: View {
             NSPasteboard.general.setString(session.id, forType: .string)
         }
         Divider()
+        Button("작업 보관…", systemImage: "archivebox") { archiving = session }
+            .disabled(!store.canArchive(session))
+            .help(store.canArchive(session) ? "작업과 그 계획·문서를 '지난 문서'로 옮깁니다"
+                                            : "리뷰를 통과했거나 커밋한 작업만 보관할 수 있습니다")
         Button("목록에서 제거 (세션 기록은 유지)", role: .destructive) {
             store.removeWorkSession(session.id, from: project.id)
         }
