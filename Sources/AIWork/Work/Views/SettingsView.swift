@@ -326,7 +326,11 @@ struct SecretField: View {
     var body: some View {
         LabeledContent(title) {
             HStack {
-                SecureField(placeholder, text: $input).onSubmit(save)
+                // Form 안에서는 제목이 라벨로 그려지고 칸에 테두리가 없어, prompt 와 테두리를 직접 준다.
+                SecureField(title, text: $input, prompt: Text(placeholder))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(save)
                 Button("저장", action: save).disabled(input.isEmpty)
                 if state == .keychain {
                     Button("삭제", role: .destructive) {
@@ -341,7 +345,7 @@ struct SecretField: View {
 
     private var placeholder: String {
         switch state {
-        case .keychain: return "저장됨 (변경하려면 새 값 입력)"
+        case .keychain: return "저장됨 · 새 값 입력"
         case .none: return "입력"
         }
     }
