@@ -8,8 +8,8 @@ struct DocumentListView: View {
     @Binding var selectedSession: String?
     @Binding var selectedPlan: UUID?
     @Binding var changeSelection: ChangeSelection?
-    /// 작업에 연결되지 않은 세션 (밖에서 띄운 세션) 중 고른 것
-    @Binding var looseSession: SessionSummary.ID?
+    /// 관련 세션 중 고른 것
+    @Binding var relatedSession: SessionSummary.ID?
     /// "지난 문서"에서 고른 항목
     @Binding var archiveSelection: ArchiveSelection?
     let search: String
@@ -22,8 +22,10 @@ struct DocumentListView: View {
     @State private var deletingDir: URL?
     /// 작업 세션 카드 펼침 (지정하지 않으면 선택한/최근 세션만 펼침)
     @State private var expandedSessions: [String: Bool] = [:]
-    /// 연결되지 않은 세션을 몇 개까지 보여 줄지
-    @State private var looseLimit = 8
+    /// 관련 세션을 몇 개까지 보여 줄지
+    @State private var relatedLimit = 8
+    /// 실행 스크립트에서 읽은 작업 세션 ID (그릴 때마다 디스크를 읽지 않도록 담아 둔다)
+    @State private var startedIDs: Set<String> = []
     /// "지난 문서" (보관한 작업) 보기
     @State private var showArchive = false
     /// 보관 확인 대상
@@ -130,7 +132,7 @@ struct DocumentListView: View {
         selectedSession = nil
         selectedPlan = nil
         changeSelection = nil
-        looseSession = nil
+        relatedSession = nil
         archiveSelection = item
     }
 
@@ -283,19 +285,19 @@ struct DocumentListView: View {
                 .id(sessionsLayoutKey(sessions, focusID: focusID))
             }
 
-            // 이 프로젝트의 작업 디렉터리에서 밖에서 띄운 세션 (관찰)
-            let loose = looseSessions(project)
-            if !loose.isEmpty {
-                GroupPanel(title: "작업에 연결되지 않은 세션", icon: "eye", count: loose.count) {
+            // 이 프로젝트에서 만든 계획·문서·이전 작업 세션
+            let related = relatedSessions(project)
+            if !related.isEmpty {
+                GroupPanel(title: "관련 세션", icon: "bubble.left.and.bubble.right", count: related.count) {
                     EmptyView()
                 } content: {
-                    ForEach(loose.prefix(looseLimit)) { s in
-                        LooseSessionRow(session: s, live: sessionStore.live[s.sessionId])
-                            .groupCard(selected: looseSession == s.id, padding: 8)
-                            .onTapGesture { selectLoose(s.id) }
+                    ForEach(related.prefix(relatedLimit)) { s in
+                        RelatedSessionRow(session: s, live: sessionStore.live[s.sessionId])
+                            .groupCard(selected: relatedSession == s.id, padding: 8)
+                            .onTapGesture { selectRelated(s.id) }
                     }
-                    if loose.count > looseLimit {
-                        Button("\(loose.count - looseLimit)개 더 보기") { looseLimit += 20 }
+                    if related.count > relatedLimit {
+                        Button("\(related.count - relatedLimit)개 더 보기") { relatedLimit += 20 }
                             .buttonStyle(.borderless)
                             .font(.caption)
                             .padding(4)
@@ -306,6 +308,10 @@ struct DocumentListView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        // 계획을 새로 만들면 작업 세션 목록이 비워지므로 목록이 바뀔 때도 다시 읽는다
+        .task(id: [project.id.uuidString] + (project.workSessions ?? []).map(\.id)) {
+            startedIDs = WorkLauncher.startedSessionIDs(in: project)
+        }
         // 선택한 문서는 Delete 키로 삭제
         .onDeleteCommand {
             if let id = selection, let doc = project.documents.first(where: { $0.id == id }) { deletingDoc = doc }
@@ -507,27 +513,27 @@ struct DocumentListView: View {
         return "sessions-\(filesExpanded)-\(cards)"
     }
 
-    /// 프로젝트 작업 디렉터리 아래에서 연 세션 중 이 앱의 작업 세션이 아닌 것 (열린 세션 먼저, 최근 순)
-    private func looseSessions(_ project: Project) -> [SessionSummary] {
-        let managed = Set((project.workSessions ?? []).map(\.id))
-        return sessionStore.sessions.filter { s in
-            !managed.contains(s.sessionId) && store.project(forPath: s.cwd)?.id == project.id
-                && (search.isEmpty || s.displayTitle.localizedCaseInsensitiveContains(search))
+    /// 이 프로젝트에서 만든 세션 중 위의 작업 세션 목록에 없는 것 (열린 세션 먼저, 최근 순).
+    /// 작업 디렉터리에서 직접 연 세션은 넣지 않는다.
+    private func relatedSessions(_ project: Project) -> [SessionSummary] {
+        let shown = Set((project.workSessions ?? []).map(\.id))
+        return store.createdSessions(of: project, in: sessionStore.sessions, startedIDs: startedIDs).filter { s in
+            !shown.contains(s.sessionId) && (search.isEmpty || s.displayTitle.localizedCaseInsensitiveContains(search))
         }
     }
 
-    private func selectLoose(_ id: SessionSummary.ID) {
+    private func selectRelated(_ id: SessionSummary.ID) {
         archiveSelection = nil
         selection = nil
         selectedSession = nil
         selectedPlan = nil
         changeSelection = nil
-        looseSession = id
+        relatedSession = id
     }
 
     private func selectDocument(_ id: UUID) {
         archiveSelection = nil
-        looseSession = nil
+        relatedSession = nil
         selectedSession = nil
         selectedPlan = nil
         changeSelection = nil
@@ -536,7 +542,7 @@ struct DocumentListView: View {
 
     private func selectPlan(_ id: UUID) {
         archiveSelection = nil
-        looseSession = nil
+        relatedSession = nil
         selection = nil
         selectedSession = nil
         changeSelection = nil
@@ -563,7 +569,7 @@ struct DocumentListView: View {
 
     private func selectSession(_ session: WorkSession) {
         archiveSelection = nil
-        looseSession = nil
+        relatedSession = nil
         selection = nil
         selectedPlan = nil
         changeSelection = nil
@@ -781,8 +787,8 @@ struct AddDocumentSheet: View {
 }
 
 
-/// 작업에 연결되지 않은 세션 한 줄.
-struct LooseSessionRow: View {
+/// 관련 세션 한 줄.
+struct RelatedSessionRow: View {
     let session: SessionSummary
     let live: LiveSession?
 

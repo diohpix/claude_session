@@ -197,13 +197,26 @@ enum WorkLauncher {
         NSWorkspace.shared.open([scriptURL], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
     }
 
+    private static let runsDirectory = "작업기록"
+
+    /// 작업기록 폴더에 남은 실행 스크립트에서 읽은, 이 프로젝트가 시작한 작업 세션 ID
+    static func startedSessionIDs(in project: Project) -> Set<String> {
+        let runs = project.directory.appendingPathComponent(runsDirectory, isDirectory: true)
+        let folders = (try? FileManager.default.contentsOfDirectory(at: runs, includingPropertiesForKeys: nil)) ?? []
+        return Set(folders.compactMap { folder in
+            guard let text = try? String(contentsOf: folder.appendingPathComponent(scriptFile), encoding: .utf8),
+                  let match = text.firstMatch(of: #/--session-id '?([0-9a-fA-F-]{36})/#) else { return nil }
+            return String(match.1)
+        })
+    }
+
     /// <프로젝트>/작업기록/2026-12-03_1530
     static func newRunFolder(in project: Project) -> URL {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd_HHmmss"
         return project.directory
-            .appendingPathComponent("작업기록", isDirectory: true)
+            .appendingPathComponent(runsDirectory, isDirectory: true)
             .appendingPathComponent(f.string(from: Date()), isDirectory: true)
     }
 

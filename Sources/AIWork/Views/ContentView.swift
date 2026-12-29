@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 3단 구성: 사이드바 | 목록 | 상세.
 /// - 지금(실행 중·입력 대기·전체)과 기타 폴더: 세션 목록 → 대화
-/// - 프로젝트: 작업 디렉터리·문서·계획·작업 세션·연결되지 않은 세션 → 각각의 상세
+/// - 프로젝트: 작업 디렉터리·문서·계획·작업 세션·관련 세션 → 각각의 상세
 struct ContentView: View {
     @Environment(SessionStore.self) private var store
     @EnvironmentObject private var projects: ProjectStore
@@ -18,7 +18,7 @@ struct ContentView: View {
     @State private var workSessionID: String?
     @State private var planID: UUID?
     @State private var changeSelection: ChangeSelection?
-    @State private var looseSession: SessionSummary.ID?
+    @State private var relatedSession: SessionSummary.ID?
     @State private var archiveSelection: ArchiveSelection?
     /// 프로젝트를 바꾼 뒤 고를 결과 단계 (알림을 눌러 다른 화면에서 왔을 때)
     @State private var pendingResult: String?
@@ -68,7 +68,7 @@ struct ContentView: View {
                 if let projectID {
                     DocumentListView(projectID: projectID, selection: $docID,
                                      selectedSession: $workSessionID, selectedPlan: $planID,
-                                     changeSelection: $changeSelection, looseSession: $looseSession,
+                                     changeSelection: $changeSelection, relatedSession: $relatedSession,
                                      archiveSelection: $archiveSelection, search: query)
                 } else {
                     SessionListView(sessions: filtered, selection: $selection)
@@ -104,7 +104,7 @@ struct ContentView: View {
         }
         .navigationTitle("AI Work")
         .onChange(of: filter) {
-            docID = nil; workSessionID = nil; planID = nil; changeSelection = nil; looseSession = nil; archiveSelection = nil
+            docID = nil; workSessionID = nil; planID = nil; changeSelection = nil; relatedSession = nil; archiveSelection = nil
             savedFilter = filter.flatMap(Self.encode)
             // 기타 폴더의 세션 수는 모든 도구 기준이라, 도구 필터가 걸려 있으면 목록이 비어 보일 수 있다
             if case .folder = filter { source = nil }
@@ -131,9 +131,9 @@ struct ContentView: View {
                 filter = .project(target)
             }
         }
-        .onChange(of: docID) { if docID != nil { archiveSelection = nil; workSessionID = nil; planID = nil; changeSelection = nil; looseSession = nil } }
-        .onChange(of: changeSelection) { if changeSelection != nil { archiveSelection = nil; docID = nil; planID = nil; looseSession = nil } }
-        .onChange(of: looseSession) { if looseSession != nil { archiveSelection = nil; docID = nil; workSessionID = nil; planID = nil; changeSelection = nil } }
+        .onChange(of: docID) { if docID != nil { archiveSelection = nil; workSessionID = nil; planID = nil; changeSelection = nil; relatedSession = nil } }
+        .onChange(of: changeSelection) { if changeSelection != nil { archiveSelection = nil; docID = nil; planID = nil; relatedSession = nil } }
+        .onChange(of: relatedSession) { if relatedSession != nil { archiveSelection = nil; docID = nil; workSessionID = nil; planID = nil; changeSelection = nil } }
         .onAppear {
             if let restored = savedFilter.flatMap(Self.decode) { filter = restored }
         }
@@ -160,7 +160,7 @@ struct ContentView: View {
         if let archiveSelection, let project,
            let entry = project.archive?.first(where: { $0.id == archiveSelection.archiveID }) {
             ArchiveDetailView(project: project, entry: entry, selection: $archiveSelection)
-        } else if let looseSession, let s = store.sessions.first(where: { $0.id == looseSession }) {
+        } else if let relatedSession, let s = store.sessions.first(where: { $0.id == relatedSession }) {
             TranscriptView(session: s)
                 .id(s.id)
         } else if let changeSelection, let project,
