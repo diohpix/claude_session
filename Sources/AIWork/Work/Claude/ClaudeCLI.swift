@@ -82,7 +82,7 @@ enum ClaudeCLI {
         process.standardOutput = stdout
         process.standardError = stderr
         let errBuffer = StderrBuffer()
-        stderr.fileHandleForReading.readabilityHandler = { errBuffer.append($0.availableData) }
+        errBuffer.collect(from: stderr)
 
         do {
             try process.run()

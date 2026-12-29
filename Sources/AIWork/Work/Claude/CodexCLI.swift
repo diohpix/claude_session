@@ -50,7 +50,7 @@ enum CodexCLI {
         process.standardOutput = stdout
         process.standardError = stderr
         let errBuffer = StderrBuffer()
-        stderr.fileHandleForReading.readabilityHandler = { errBuffer.append($0.availableData) }
+        errBuffer.collect(from: stderr)
 
         do { try process.run() } catch { throw CodexError.launch(error.localizedDescription) }
         let input = stdin.fileHandleForWriting
